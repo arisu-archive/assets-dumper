@@ -4,16 +4,45 @@ on:
   repository_dispatch:
     types: [bump-flatbuffers]
   workflow_dispatch:
+    inputs:
+      region:
+        description: "Flatbuffers region package to bump"
+        type: choice
+        options:
+          - arona
+          - plana
+        required: true
+      flatbuffers_version:
+        description: "Exact flatbuffers release tag (e.g. v0.14.0)"
+        type: string
+        required: true
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   bump:
-    name: Bump arona/plana flatbuffers
+    name: Bump flatbuffers
     runs-on: ubuntu-latest
     steps:
+      - name: Validate inputs
+        id: inputs
+        env:
+          REGION: ${{ inputs.region || github.event.client_payload.region }}
+          FLATBUFFERS_VERSION: ${{ inputs.flatbuffers_version || github.event.client_payload.flatbuffers_version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REGION" =~ ^(arona|plana)$ ]]; then
+            echo "::error::Invalid region: '$REGION' (expected arona or plana)"
+            exit 1
+          fi
+          if [[ ! "$FLATBUFFERS_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid flatbuffers_version: '$FLATBUFFERS_VERSION' (expected vX.Y.Z)"
+            exit 1
+          fi
+          echo "region=${REGION}" >> "$GITHUB_OUTPUT"
+          echo "flatbuffers_version=${FLATBUFFERS_VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Checkout code
         uses: actions/checkout@v6
         with:
@@ -34,36 +63,56 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-go-
 
-      - name: Bump flatbuffers dependencies
+      - name: Bump flatbuffers dependency
         env:
           GOPRIVATE: github.com/arisu-archive
+          REGION: ${{ steps.inputs.outputs.region }}
+          FLATBUFFERS_VERSION: ${{ steps.inputs.outputs.flatbuffers_version }}
         run: |
-          go get -u github.com/arisu-archive/arona-flatbuffers@latest
-          go get -u github.com/arisu-archive/plana-flatbuffers@latest
+          set -euo pipefail
+          go get "github.com/arisu-archive/${REGION}-flatbuffers@${FLATBUFFERS_VERSION}"
           go mod tidy
 
       - name: Check for changes
         id: diff
+        env:
+          REGION: ${{ steps.inputs.outputs.region }}
+          FLATBUFFERS_VERSION: ${{ steps.inputs.outputs.flatbuffers_version }}
         run: |
           if git diff --quiet go.mod go.sum; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "No version changes; both packages already at latest."
+            echo "No version changes; ${REGION}-flatbuffers is already at ${FLATBUFFERS_VERSION}."
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Create GitHub App token
+        id: app-token
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_CHAIN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_CHAIN_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
 
       - name: Create pull request
         if: steps.diff.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v8
         with:
-          branch: chore/bump-flatbuffers
+          token: ${{ steps.app-token.outputs.token }}
+          branch: chore/bump-${{ steps.inputs.outputs.region }}-flatbuffers-${{ steps.inputs.outputs.flatbuffers_version }}
           base: master
-          commit-message: "chore(dep): bump arona-flatbuffers and plana-flatbuffers to latest"
-          title: "chore(dep): bump arona-flatbuffers and plana-flatbuffers to latest"
+          commit-message: "chore(dep): bump ${{ steps.inputs.outputs.region }}-flatbuffers to ${{ steps.inputs.outputs.flatbuffers_version }}"
+          title: "chore(dep): bump ${{ steps.inputs.outputs.region }}-flatbuffers to ${{ steps.inputs.outputs.flatbuffers_version }}"
           body: |
-            Automated bump of `arona-flatbuffers` and `plana-flatbuffers` to their latest versions.
+            Automated bump of `${{ steps.inputs.outputs.region }}-flatbuffers` to `${{ steps.inputs.outputs.flatbuffers_version }}`.
 
             Triggered by `${{ github.event_name }}` — [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+          add-paths: |
+            go.mod
+            go.sum
           author: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
           committer: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
           delete-branch: true

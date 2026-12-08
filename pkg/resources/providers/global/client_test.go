@@ -3,6 +3,7 @@ package global_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 	"github.com/arisu-archive/assets-dumper/pkg/resources/providers/global"
+	"github.com/arisu-archive/assets-dumper/pkg/resources/providers/shared"
 )
 
 // Define a custom RoundTripper for url redirects.
@@ -89,6 +91,19 @@ var _ = Describe("Global Client", func() {
 			Expect(version).To(Equal("1.2.3"))
 		})
 
+		It("should trim whitespace from a valid version", func() {
+			server.AppendHandlers(
+				ghttp.CombineHandlers(
+					ghttp.VerifyRequest("GET", "/com.nexon.bluearchive/version.txt"),
+					ghttp.RespondWith(http.StatusOK, "1.75.479435\n"),
+				),
+			)
+
+			version, err := client.GetLatestVersion(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(version).To(Equal("1.75.479435"))
+		})
+
 		It("should handle error conditions", func() {
 			server.AppendHandlers(
 				ghttp.CombineHandlers(
@@ -99,6 +114,35 @@ var _ = Describe("Global Client", func() {
 
 			_, err := client.GetLatestVersion(ctx)
 			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("500"))
+			Expect(err.Error()).NotTo(ContainSubstring("%!w(<nil>)"))
+		})
+
+		It("should reject HTTP 522 with status error", func() {
+			server.AppendHandlers(
+				ghttp.CombineHandlers(
+					ghttp.VerifyRequest("GET", "/com.nexon.bluearchive/version.txt"),
+					ghttp.RespondWith(522, "error code: 522"),
+				),
+			)
+
+			_, err := client.GetLatestVersion(ctx)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("522"))
+			Expect(err.Error()).NotTo(ContainSubstring("%!w(<nil>)"))
+		})
+
+		It("should reject HTTP 200 with error page body", func() {
+			server.AppendHandlers(
+				ghttp.CombineHandlers(
+					ghttp.VerifyRequest("GET", "/com.nexon.bluearchive/version.txt"),
+					ghttp.RespondWith(http.StatusOK, "error code: 522"),
+				),
+			)
+
+			_, err := client.GetLatestVersion(ctx)
+			Expect(err).To(HaveOccurred())
+			Expect(errors.Is(err, shared.ErrInvalidGameVersion)).To(BeTrue())
 		})
 	})
 

@@ -10,12 +10,18 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 	_ "github.com/mutecomm/go-sqlcipher/v4" // sqlite3 driver with sqlcipher support.
+
+	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
 
-func sqliteExtractorCommonWithKey(ctx context.Context, provider ExcelProvider, inputPath string, key []byte) (*Result, error) {
-	db, err := openSqlcipherDatabase(inputPath, key)
+func sqliteExtractorCommonWithKey(
+	ctx context.Context,
+	provider ExcelProvider,
+	inputPath string,
+	key []byte,
+) (*Result, error) {
+	db, err := openSqlcipherDatabase(ctx, inputPath, key)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +86,7 @@ func openSqliteDatabase(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-func openSqlcipherDatabase(path string, key []byte) (*sql.DB, error) {
+func openSqlcipherDatabase(ctx context.Context, path string, key []byte) (*sql.DB, error) {
 	dsn := fmt.Sprintf("%s?_pragma_key=x'%x'&_pragma_cipher_page_size=4096", path, key)
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
@@ -88,7 +94,7 @@ func openSqlcipherDatabase(path string, key []byte) (*sql.DB, error) {
 	}
 
 	// Verify the key is correct by reading the database.
-	if _, queryErr := db.Exec("SELECT count(*) FROM sqlite_master"); queryErr != nil {
+	if _, queryErr := db.ExecContext(ctx, "SELECT count(*) FROM sqlite_master"); queryErr != nil {
 		db.Close()
 		return nil, fmt.Errorf("failed to verify sqlcipher key (wrong key?): %w", queryErr)
 	}
