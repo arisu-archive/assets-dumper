@@ -16,6 +16,7 @@ import (
 	"github.com/go-resty/resty/v2"
 
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+	"github.com/arisu-archive/assets-dumper/pkg/resources/providers/shared"
 )
 
 var _ resourceapi.Client = (*Client)(nil)
@@ -128,10 +129,17 @@ func (*Client) ListPatches(_ context.Context, _ string) ([]resourceapi.Resource,
 
 func (c *Client) GetLatestVersion(ctx context.Context) (string, error) {
 	resp, err := c.client.R().SetContext(ctx).Get(GetClientVersionURL)
-	if err != nil || resp.IsError() {
+	if err != nil {
 		return "", fmt.Errorf("failed to get version: %w", err)
 	}
-	return string(resp.Body()), nil
+	if resp.IsError() {
+		return "", fmt.Errorf("failed to get version: unexpected HTTP status %d", resp.StatusCode())
+	}
+	version, err := shared.ParseGameVersion(string(resp.Body()))
+	if err != nil {
+		return "", fmt.Errorf("failed to parse version: %w", err)
+	}
+	return version, nil
 }
 
 func (c *Client) GetLatestPatchVersion(ctx context.Context) (string, error) {

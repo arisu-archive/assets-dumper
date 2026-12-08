@@ -58,7 +58,7 @@ func (c *Client) WithVersion(version string) resourceapi.Client {
 }
 
 func (c *Client) WithPatchVersion(patchVersion string) resourceapi.Client {
-	patch, err := (strconv.ParseInt(patchVersion, 10, 64))
+	patch, err := strconv.ParseInt(patchVersion, 10, 64)
 	if err != nil {
 		panic(fmt.Sprintf("invalid patch version: %s", patchVersion))
 	}
@@ -180,11 +180,18 @@ func (c *Client) DownloadResourceToFile(ctx context.Context, resourcePath string
 
 func (c *Client) GetLatestVersion(ctx context.Context) (string, error) {
 	resp, err := c.client.R().SetContext(ctx).Get(GetVersionURL)
-	if err != nil || resp.IsError() {
+	if err != nil {
 		return "", fmt.Errorf("failed to get version: %w", err)
 	}
+	if resp.IsError() {
+		return "", fmt.Errorf("failed to get version: unexpected HTTP status %d", resp.StatusCode())
+	}
 	slog.DebugContext(ctx, "getVersion", "resp", resp.Body())
-	return strings.TrimSpace(string(resp.Body())), nil
+	version, err := shared.ParseGameVersion(string(resp.Body()))
+	if err != nil {
+		return "", fmt.Errorf("failed to parse version: %w", err)
+	}
+	return version, nil
 }
 
 func (c *Client) GetLatestPatchVersion(ctx context.Context) (string, error) {

@@ -38,7 +38,9 @@ func NewCommand() Command {
 	command.Flags().StringVarP(&e.opts.server, "server", "s", "", "server to extract assets from")
 	command.Flags().StringVarP(&e.opts.inputPath, "input", "i", "", "path to the encrypted assets")
 	command.Flags().StringVarP(&e.opts.outputPath, "output", "o", "", "path to save the decrypted assets")
-	command.Flags().StringVarP(&e.opts.key, "key", "k", "", "sqlcipher database key (required for encrypted Japan databases)")
+	command.Flags().StringVarP(
+		&e.opts.key, "key", "k", "", "sqlcipher database key (required for encrypted Japan databases)",
+	)
 	if err := command.MarkFlagRequired("input"); err != nil {
 		panic(err)
 	}

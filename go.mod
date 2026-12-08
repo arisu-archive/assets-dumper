@@ -2,7 +2,7 @@ module github.com/arisu-archive/assets-dumper
 
 go 1.25.0
 
-toolchain go1.26.2
+toolchain go1.26.11
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
