@@ -330,6 +330,14 @@ func (c *Client) getResourceURI(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if c.patchVersion != 0 && versionCheckResp.Patch.PatchVersion != c.patchVersion {
+		return "", fmt.Errorf(
+			"%w: requested %d, got %d",
+			shared.ErrPatchVersionNotFound,
+			c.patchVersion,
+			versionCheckResp.Patch.PatchVersion,
+		)
+	}
 	parsedURL, err := url.Parse(versionCheckResp.Patch.ResourcePath)
 	if err != nil {
 		return "", fmt.Errorf("failed to parse URL: %w", err)
