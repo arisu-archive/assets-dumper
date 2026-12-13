@@ -87,7 +87,7 @@ var _ = Describe("Japan Client", func() {
 			server.AppendHandlers(
 				ghttp.CombineHandlers(
 					ghttp.VerifyRequest("GET", "/com.YostarJP.BlueArchive/version.txt"),
-					ghttp.RespondWith(http.StatusOK, "1.2.3"),
+					ghttp.RespondWith(http.StatusOK, " 1.2.3\n"),
 				),
 			)
 
@@ -101,6 +101,18 @@ var _ = Describe("Japan Client", func() {
 				ghttp.CombineHandlers(
 					ghttp.VerifyRequest("GET", "/com.YostarJP.BlueArchive/version.txt"),
 					ghttp.RespondWith(http.StatusInternalServerError, "Server Error"),
+				),
+			)
+
+			_, err := client.GetLatestVersion(ctx)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("should reject invalid version body", func() {
+			server.AppendHandlers(
+				ghttp.CombineHandlers(
+					ghttp.VerifyRequest("GET", "/com.YostarJP.BlueArchive/version.txt"),
+					ghttp.RespondWith(http.StatusOK, "<html>not found</html>"),
 				),
 			)
 
@@ -141,7 +153,7 @@ var _ = Describe("Japan Client", func() {
 				),
 				// Assets URL
 				ghttp.CombineHandlers(
-					ghttp.VerifyRequest("GET", "/com.YostarJP.BlueArchive/decompiled/1.2.3/GameMainConfig.json"),
+					ghttp.VerifyRequest("GET", "/com.YostarJP.BlueArchive/1.2.3/GameMainConfig.json"),
 					ghttp.RespondWith(http.StatusOK, string(serverInfoJSON)),
 				),
 				// Version check API call
@@ -223,7 +235,7 @@ var _ = Describe("Japan Client", func() {
 				),
 				// Assets URL
 				ghttp.CombineHandlers(
-					ghttp.VerifyRequest("GET", "/com.YostarJP.BlueArchive/decompiled/1.2.3/GameMainConfig.json"),
+					ghttp.VerifyRequest("GET", "/com.YostarJP.BlueArchive/1.2.3/GameMainConfig.json"),
 					ghttp.RespondWith(http.StatusOK, string(serverInfoJSON)),
 				),
 				// Version check API call

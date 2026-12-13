@@ -4,66 +4,73 @@ on:
   repository_dispatch:
     types: [bump-flatbuffers]
   workflow_dispatch:
+    inputs:
+      region:
+        description: Region to bump
+        type: choice
+        default: all
+        options: [all, arona, plana]
+      flatbuffers_version:
+        description: Target flatbuffers version (required when region != all)
+        type: string
+        required: false
 
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 
 jobs:
   bump:
-    name: Bump arona/plana flatbuffers
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           ref: master
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.26"
-
-      - name: Cache Go modules
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/go/pkg/mod
-            $(go env GOMODCACHE)
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
-
       - name: Bump flatbuffers dependencies
+        id: bump
         env:
-          GOPRIVATE: github.com/arisu-archive
+          REGION: ${{ inputs.region || 'all' }}
+          VER: ${{ inputs.flatbuffers_version }}
         run: |
-          go get -u github.com/arisu-archive/arona-flatbuffers@latest
-          go get -u github.com/arisu-archive/plana-flatbuffers@latest
+          export GOPRIVATE=github.com/arisu-archive
+          if [ "$REGION" = "all" ]; then
+            go get -u github.com/arisu-archive/arona-flatbuffers@latest github.com/arisu-archive/plana-flatbuffers@latest
+            BRANCH="chore/bump-flatbuffers"
+            TITLE="chore(dep): bump arona-flatbuffers and plana-flatbuffers to latest"
+          else
+            [[ "$REGION" =~ ^(arona|plana)$ ]] || { echo "Invalid region: $REGION" >&2; exit 1; }
+            [[ "$VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid flatbuffers_version: $VER" >&2; exit 1; }
+            go get "github.com/arisu-archive/${REGION}-flatbuffers@${VER}"
+            BRANCH="chore/bump-${REGION}-flatbuffers-${VER}"
+            TITLE="chore(dep): bump ${REGION}-flatbuffers to ${VER}"
+          fi
           go mod tidy
-
-      - name: Check for changes
-        id: diff
-        run: |
           if git diff --quiet go.mod go.sum; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "No version changes; both packages already at latest."
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+            echo "title=$TITLE" >> "$GITHUB_OUTPUT"
           fi
-
+      - name: Create GitHub App token
+        id: app-token
+        if: steps.bump.outputs.changed == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_CHAIN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_CHAIN_APP_PRIVATE_KEY }}
       - name: Create pull request
-        if: steps.diff.outputs.changed == 'true'
+        if: steps.bump.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v8
         with:
-          branch: chore/bump-flatbuffers
+          token: ${{ steps.app-token.outputs.token }}
+          branch: ${{ steps.bump.outputs.branch }}
           base: master
-          commit-message: "chore(dep): bump arona-flatbuffers and plana-flatbuffers to latest"
-          title: "chore(dep): bump arona-flatbuffers and plana-flatbuffers to latest"
-          body: |
-            Automated bump of `arona-flatbuffers` and `plana-flatbuffers` to their latest versions.
-
-            Triggered by `${{ github.event_name }}` — [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
-          author: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
-          committer: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
+          commit-message: ${{ steps.bump.outputs.title }}
+          title: ${{ steps.bump.outputs.title }}
+          body: "Triggered by `${{ github.event_name }}` — [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
           delete-branch: true
