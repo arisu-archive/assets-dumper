@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -58,7 +60,7 @@ func (c *Client) WithVersion(version string) resourceapi.Client {
 }
 
 func (c *Client) WithPatchVersion(patchVersion string) resourceapi.Client {
-	patch, err := (strconv.ParseInt(patchVersion, 10, 64))
+	patch, err := strconv.ParseInt(patchVersion, 10, 64)
 	if err != nil {
 		panic(fmt.Sprintf("invalid patch version: %s", patchVersion))
 	}
@@ -180,11 +182,18 @@ func (c *Client) DownloadResourceToFile(ctx context.Context, resourcePath string
 
 func (c *Client) GetLatestVersion(ctx context.Context) (string, error) {
 	resp, err := c.client.R().SetContext(ctx).Get(GetVersionURL)
-	if err != nil || resp.IsError() {
+	if err != nil {
 		return "", fmt.Errorf("failed to get version: %w", err)
 	}
+	if resp.StatusCode() != http.StatusOK {
+		return "", fmt.Errorf("failed to get version: unexpected status %d", resp.StatusCode())
+	}
 	slog.DebugContext(ctx, "getVersion", "resp", resp.Body())
-	return strings.TrimSpace(string(resp.Body())), nil
+	version := strings.TrimSpace(string(resp.Body()))
+	if !regexp.MustCompile(`^[0-9]+(\.[0-9]+)+$`).MatchString(version) {
+		return "", fmt.Errorf("invalid version body: %w", shared.ErrInvalidBuildVersion)
+	}
+	return version, nil
 }
 
 func (c *Client) GetLatestPatchVersion(ctx context.Context) (string, error) {

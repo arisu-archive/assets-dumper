@@ -28,7 +28,7 @@ func (k *keys) update(p byte) {
 
 func (k *keys) Byte() byte {
 	t := k[2] | 2
-	return byte((t * (t ^ 1)) >> 8)
+	return byte(((t * (t ^ 1)) >> 8) & 0xff)
 }
 
 func updateCrc32(crc uint32, b byte) uint32 {
