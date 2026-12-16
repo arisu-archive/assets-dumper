@@ -39,7 +39,22 @@ cd assets-dumper
 
 ### 2. Build or Run Directly
 
+Building from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE` limited to those two modules. Until tagged releases are published upstream, `go.mod` pins prerelease pseudo-versions of the upstream `arisu-archive` commits with verified checksums in `go.sum`; tagged release bumps are handled separately via `.github/workflows/bump.yml`.
+
+On a clean clone whose `go.sum` is missing archive checksums for any `arisu-archive` module (for example after updating a pin before tidying), download those modules explicitly before building:
+
 ```bash
+# Configure private module resolution for the two private DAO modules
+export GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
+
+# Optional: populate any missing arisu-archive checksums in go.sum
+go mod download \
+  github.com/arisu-archive/memorypack-go/v2 \
+  github.com/arisu-archive/plana-flatbuffers \
+  github.com/arisu-archive/arona-flatbuffers \
+  github.com/arisu-archive/plana-dao \
+  github.com/arisu-archive/arona-dao
+
 # Build the tool
 go build -o assets-dumper
 
@@ -81,6 +96,29 @@ go run main.go download --server japan --output ./japan-assets --filter "**/*.pn
 | `-f, --filter <glob>` | Glob pattern to filter assets (default: "**") |
 | `-c, --max-concurrency <N>` | Maximum number of concurrent downloads (default: 10) |
 | `-v, --verbose` | Enable verbose logging |
+
+### Extracting Encrypted Assets & Battle Databases
+
+Extract encrypted `.zip` archives, `ExcelDB.db`, and standalone SQLCipher battle databases (`LogicEffectDataDBSchema.db`, `LevelSkillDataDBSchema.db`, `SkillVisualEffectDataDBSchema.db`) into deterministic JSON files:
+
+```bash
+# Recommended: pass the base64-encoded SQLCipher key via stdin (avoids exposing keys on argv)
+printf '%s\n' "$SQLCIPHER_KEY_B64" | ./assets-dumper extract --server japan --input ./TableBundles --output ./extracted --key-stdin
+
+# Backward-compatible flag form (mutually exclusive with --key-stdin)
+./assets-dumper x -s global -i ./Preload/TableBundles/LogicEffectDataDBSchema.db -o ./extracted -k "$SQLCIPHER_KEY_B64"
+```
+
+**Extract Parameters:**
+| Flag | Description |
+|------|-------------|
+| `-s, --server <server>` | Server schema set (`global` or `japan`) |
+| `-i, --input <path>` | Input file or directory containing encrypted assets |
+| `-o, --output <path>` | Output directory for extracted JSON files |
+| `-k, --key <base64>` | Base64-encoded SQLCipher key (mutually exclusive with `--key-stdin`) |
+| `--key-stdin` | Read a single base64-encoded SQLCipher key line from stdin |
+
+> **Note on private DAO modules:** Building `assets-dumper` from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao`.
 
 ## 🔍 How It Works
 

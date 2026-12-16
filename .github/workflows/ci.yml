@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: ["master", "develop"]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Run Tests
@@ -13,30 +16,74 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
 
-      - name: Cache Go modules
-        uses: actions/cache@v5
+      - name: Create read-only DAO token
+        id: dao-read-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          path: |
-            ~/go/pkg/mod
-            $(go env GOMODCACHE)
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
+          client-id: ${{ vars.RELEASE_CHAIN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_CHAIN_APP_PRIVATE_KEY }}
+          owner: arisu-archive
+          repositories: |
+            plana-dao
+            arona-dao
+          permission-contents: read
+
+      - name: Download Go modules
+        env:
+          DAO_READ_TOKEN: ${{ steps.dao-read-token.outputs.token }}
+          GOPRIVATE: github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          AUTH_B64="$(printf 'x-access-token:%s' "$DAO_READ_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$AUTH_B64"
+          export GIT_CONFIG_COUNT=4
+          export GIT_CONFIG_KEY_0="http.https://github.com/arisu-archive/plana-dao.extraheader"
+          export GIT_CONFIG_VALUE_0="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_1="http.https://github.com/arisu-archive/plana-dao.git.extraheader"
+          export GIT_CONFIG_VALUE_1="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_2="http.https://github.com/arisu-archive/arona-dao.extraheader"
+          export GIT_CONFIG_VALUE_2="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_3="http.https://github.com/arisu-archive/arona-dao.git.extraheader"
+          export GIT_CONFIG_VALUE_3="Authorization: basic ${AUTH_B64}"
+          go mod download
+          versions="$(go list -m -f '{{.Path}} {{.Version}}' \
+            github.com/arisu-archive/memorypack-go/v2 \
+            github.com/arisu-archive/plana-flatbuffers \
+            github.com/arisu-archive/arona-flatbuffers \
+            github.com/arisu-archive/plana-dao \
+            github.com/arisu-archive/arona-dao)"
+          missing=()
+          while read -r mod ver; do
+            [ -n "$mod" ] || continue
+            if [ ! -f go.sum ] || ! grep -Fq "${mod} ${ver} h1:" go.sum || ! grep -Fq "${mod} ${ver}/go.mod h1:" go.sum; then
+              missing+=("$mod")
+            fi
+          done <<< "$versions"
+          if [ "${#missing[@]}" -gt 0 ]; then
+            go mod download "${missing[@]}"
+          fi
+          go mod verify
 
       - name: Setup environment
+        env:
+          GOPRIVATE: github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
         run: |
           make prepare
           make mocks
 
       - name: Run tests
         env:
-          GOPRIVATE: github.com/arisu-archive
+          GOPRIVATE: github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
         run: |
           make test
 
@@ -56,32 +103,82 @@ jobs:
     needs: test
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
 
-      - name: Cache Go modules
-        uses: actions/cache@v5
+      - name: Create read-only DAO token
+        id: dao-read-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          path: |
-            ~/go/pkg/mod
-            $(go env GOMODCACHE)
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
+          client-id: ${{ vars.RELEASE_CHAIN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_CHAIN_APP_PRIVATE_KEY }}
+          owner: arisu-archive
+          repositories: |
+            plana-dao
+            arona-dao
+          permission-contents: read
+
+      - name: Download Go modules
+        env:
+          DAO_READ_TOKEN: ${{ steps.dao-read-token.outputs.token }}
+          GOPRIVATE: github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          AUTH_B64="$(printf 'x-access-token:%s' "$DAO_READ_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$AUTH_B64"
+          export GIT_CONFIG_COUNT=4
+          export GIT_CONFIG_KEY_0="http.https://github.com/arisu-archive/plana-dao.extraheader"
+          export GIT_CONFIG_VALUE_0="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_1="http.https://github.com/arisu-archive/plana-dao.git.extraheader"
+          export GIT_CONFIG_VALUE_1="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_2="http.https://github.com/arisu-archive/arona-dao.extraheader"
+          export GIT_CONFIG_VALUE_2="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_3="http.https://github.com/arisu-archive/arona-dao.git.extraheader"
+          export GIT_CONFIG_VALUE_3="Authorization: basic ${AUTH_B64}"
+          go mod download
+          versions="$(go list -m -f '{{.Path}} {{.Version}}' \
+            github.com/arisu-archive/memorypack-go/v2 \
+            github.com/arisu-archive/plana-flatbuffers \
+            github.com/arisu-archive/arona-flatbuffers \
+            github.com/arisu-archive/plana-dao \
+            github.com/arisu-archive/arona-dao)"
+          missing=()
+          while read -r mod ver; do
+            [ -n "$mod" ] || continue
+            if [ ! -f go.sum ] || ! grep -Fq "${mod} ${ver} h1:" go.sum || ! grep -Fq "${mod} ${ver}/go.mod h1:" go.sum; then
+              missing+=("$mod")
+            fi
+          done <<< "$versions"
+          if [ "${#missing[@]}" -gt 0 ]; then
+            go mod download "${missing[@]}"
+          fi
+          go mod verify
 
       - name: Prepare environment
+        env:
+          GOPRIVATE: github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
         run: |
           make prepare
           make mocks
           make tidy
 
       - name: Run linter
+        env:
+          GOPRIVATE: github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
         uses: golangci/golangci-lint-action@v9.2.0
         with:
           version: v2.15.0
           args: --timeout 5m
+          skip-cache: true
 
       - name: Security audit
+        env:
+          GOPRIVATE: github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
         run: |
           go run golang.org/x/vuln/cmd/govulncheck@latest ./...

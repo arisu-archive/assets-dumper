@@ -53,10 +53,10 @@ func (c *client) Extract(ctx context.Context, inputPath, outputPath string) erro
 		return fmt.Errorf("failed to get files: %w", err)
 	}
 
-	// Process each file based on the file extension
+	// Process each file based on exact basename or file extension
 	for _, file := range files {
-		extractor := c.getExtractor(FileFormat(filepath.Ext(file)))
-		if extractor == nil {
+		ext := c.getExtractor(file)
+		if ext == nil {
 			slog.WarnContext(
 				ctx,
 				"failed to get extractor. skipping file",
@@ -66,7 +66,7 @@ func (c *client) Extract(ctx context.Context, inputPath, outputPath string) erro
 		}
 
 		// Extract the file to the output path
-		result, extractErr := extractor(ctx, file)
+		result, extractErr := ext(ctx, file)
 		if extractErr != nil {
 			return fmt.Errorf("failed to extract file: %w", extractErr)
 		}
@@ -84,9 +84,13 @@ func (c *client) Extract(ctx context.Context, inputPath, outputPath string) erro
 	return nil
 }
 
-// getExtractor returns the appropriate extractor for the given format.
-// For Japan SQLite databases with a key, it returns a key-aware extractor.
-func (c *client) getExtractor(format FileFormat) Extractor {
+// getExtractor returns the appropriate extractor for the given file path.
+// Battle databases are routed by exact basename before general extension lookup.
+func (c *client) getExtractor(filePath string) Extractor {
+	if kind, ok := battleDBKindByPath(filePath); ok {
+		return battleExtractor(c.server, c.key, kind)
+	}
+	format := FileFormat(filepath.Ext(filePath))
 	if len(c.key) > 0 && format == fileFormatSqlite {
 		return sqliteExtractorWithKey(c.server, c.key)
 	}

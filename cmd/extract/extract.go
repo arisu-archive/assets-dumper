@@ -3,6 +3,8 @@ package extract
 import (
 	"encoding/base64"
 	"fmt"
+	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -10,6 +12,8 @@ import (
 	"github.com/arisu-archive/assets-dumper/pkg/extractor"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
+
+const maxKeyStdinBytes = 4096
 
 type command struct {
 	cmd  *cobra.Command
@@ -40,7 +44,11 @@ func NewCommand() Command {
 	command.Flags().StringVarP(&e.opts.outputPath, "output", "o", "", "path to save the decrypted assets")
 	command.Flags().StringVarP(
 		&e.opts.key, "key", "k", "",
-		"sqlcipher database key (required for encrypted Japan databases)",
+		"sqlcipher database key (base64-encoded; prefer --key-stdin to avoid exposing keys in argv)",
+	)
+	command.Flags().BoolVar(
+		&e.opts.keyStdin, "key-stdin", false,
+		"read base64-encoded sqlcipher database key from stdin",
 	)
 	if err := command.MarkFlagRequired("input"); err != nil {
 		panic(err)
@@ -59,6 +67,9 @@ func NewCommand() Command {
 
 func (c *command) execute(cobraCmd *cobra.Command, _ []string) error {
 	ctx := cobraCmd.Context()
+	if cobraCmd.Flags().Changed("key") && c.opts.keyStdin {
+		return fmt.Errorf("invalid options: %w", ErrConflictingKeyFlags)
+	}
 	if err := c.opts.Validate(); err != nil {
 		return fmt.Errorf("invalid options: %w", err)
 	}
@@ -68,19 +79,55 @@ func (c *command) execute(cobraCmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("invalid server: %s", c.opts.server)
 	}
 
-	var opts []extractor.Option
-	if c.opts.key != "" {
-		key, err := base64.StdEncoding.DecodeString(c.opts.key)
-		if err != nil {
-			return fmt.Errorf("invalid key format: %w", err)
-		}
-		opts = append(opts, extractor.WithKey(key))
+	opts, err := c.extractorOptions(cobraCmd)
+	if err != nil {
+		return err
 	}
 
 	client := extractor.New(s, opts...)
-	if err := client.Extract(ctx, c.opts.inputPath, c.opts.outputPath); err != nil {
-		return fmt.Errorf("failed to extract assets: %w", err)
+	if extractErr := client.Extract(ctx, c.opts.inputPath, c.opts.outputPath); extractErr != nil {
+		return fmt.Errorf("failed to extract assets: %w", extractErr)
 	}
 
 	return nil
+}
+
+func (c *command) extractorOptions(cobraCmd *cobra.Command) ([]extractor.Option, error) {
+	if c.opts.keyStdin {
+		key, err := readKeyFromStdin(cobraCmd.InOrStdin())
+		if err != nil {
+			return nil, fmt.Errorf("invalid key from stdin: %w", err)
+		}
+		return []extractor.Option{extractor.WithKey(key)}, nil
+	}
+	if c.opts.key != "" {
+		key, err := base64.StdEncoding.DecodeString(c.opts.key)
+		if err != nil || len(key) == 0 {
+			return nil, ErrInvalidKey
+		}
+		return []extractor.Option{extractor.WithKey(key)}, nil
+	}
+	return nil, nil
+}
+
+func readKeyFromStdin(r io.Reader) ([]byte, error) {
+	if r == nil {
+		return nil, ErrInvalidKey
+	}
+	raw, err := io.ReadAll(io.LimitReader(r, maxKeyStdinBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read key from stdin: %w", err)
+	}
+	if len(raw) > maxKeyStdinBytes {
+		return nil, ErrInvalidKey
+	}
+	line := strings.TrimRight(string(raw), "\r\n")
+	if line == "" || strings.ContainsAny(line, "\r\n") {
+		return nil, ErrInvalidKey
+	}
+	decoded, decErr := base64.StdEncoding.DecodeString(line)
+	if decErr != nil || len(decoded) == 0 {
+		return nil, ErrInvalidKey
+	}
+	return decoded, nil
 }
