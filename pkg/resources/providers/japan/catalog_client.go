@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/arisu-archive/memorypack-go"
+	"github.com/arisu-archive/memorypack-go/v2"
 
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )

@@ -10,7 +10,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/onsi/gomega/ghttp"
 
-	"github.com/arisu-archive/memorypack-go"
+	"github.com/arisu-archive/memorypack-go/v2"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"

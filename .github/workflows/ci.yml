@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: ["master", "develop"]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Run Tests
@@ -13,6 +16,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -28,6 +33,38 @@ jobs:
           key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
           restore-keys: |
             ${{ runner.os }}-go-
+
+      - name: Create read-only DAO token
+        id: dao-read-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_CHAIN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_CHAIN_APP_PRIVATE_KEY }}
+          owner: arisu-archive
+          repositories: |
+            plana-dao
+            arona-dao
+          permission-contents: read
+
+      - name: Download Go modules
+        env:
+          DAO_READ_TOKEN: ${{ steps.dao-read-token.outputs.token }}
+          GOPRIVATE: github.com/arisu-archive
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          AUTH_B64="$(printf 'x-access-token:%s' "$DAO_READ_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$AUTH_B64"
+          export GIT_CONFIG_COUNT=4
+          export GIT_CONFIG_KEY_0="http.https://github.com/arisu-archive/plana-dao.extraheader"
+          export GIT_CONFIG_VALUE_0="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_1="http.https://github.com/arisu-archive/plana-dao.git.extraheader"
+          export GIT_CONFIG_VALUE_1="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_2="http.https://github.com/arisu-archive/arona-dao.extraheader"
+          export GIT_CONFIG_VALUE_2="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_3="http.https://github.com/arisu-archive/arona-dao.git.extraheader"
+          export GIT_CONFIG_VALUE_3="Authorization: basic ${AUTH_B64}"
+          go mod download
 
       - name: Setup environment
         run: |
@@ -56,6 +93,9 @@ jobs:
     needs: test
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -70,18 +110,56 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-go-
 
+      - name: Create read-only DAO token
+        id: dao-read-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_CHAIN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_CHAIN_APP_PRIVATE_KEY }}
+          owner: arisu-archive
+          repositories: |
+            plana-dao
+            arona-dao
+          permission-contents: read
+
+      - name: Download Go modules
+        env:
+          DAO_READ_TOKEN: ${{ steps.dao-read-token.outputs.token }}
+          GOPRIVATE: github.com/arisu-archive
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          AUTH_B64="$(printf 'x-access-token:%s' "$DAO_READ_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$AUTH_B64"
+          export GIT_CONFIG_COUNT=4
+          export GIT_CONFIG_KEY_0="http.https://github.com/arisu-archive/plana-dao.extraheader"
+          export GIT_CONFIG_VALUE_0="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_1="http.https://github.com/arisu-archive/plana-dao.git.extraheader"
+          export GIT_CONFIG_VALUE_1="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_2="http.https://github.com/arisu-archive/arona-dao.extraheader"
+          export GIT_CONFIG_VALUE_2="Authorization: basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_3="http.https://github.com/arisu-archive/arona-dao.git.extraheader"
+          export GIT_CONFIG_VALUE_3="Authorization: basic ${AUTH_B64}"
+          go mod download
+
       - name: Prepare environment
+        env:
+          GOPRIVATE: github.com/arisu-archive
         run: |
           make prepare
           make mocks
           make tidy
 
       - name: Run linter
+        env:
+          GOPRIVATE: github.com/arisu-archive
         uses: golangci/golangci-lint-action@v9.2.0
         with:
           version: v2.15.0
           args: --timeout 5m
 
       - name: Security audit
+        env:
+          GOPRIVATE: github.com/arisu-archive
         run: |
           go run golang.org/x/vuln/cmd/govulncheck@latest ./...

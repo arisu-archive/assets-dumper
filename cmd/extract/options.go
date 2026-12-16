@@ -11,6 +11,7 @@ type options struct {
 	inputPath  string
 	outputPath string
 	key        string
+	keyStdin   bool
 }
 
 func (o *options) Validate() error {
@@ -26,9 +27,14 @@ func (o *options) Validate() error {
 		return ErrInvalidServer
 	}
 
-	// It must be base64-encoded string if the key is provided.
+	if o.key != "" && o.keyStdin {
+		return ErrConflictingKeyFlags
+	}
+
+	// It must be a non-empty base64-encoded string if the key is provided.
 	if o.key != "" {
-		if _, err := base64.StdEncoding.DecodeString(o.key); err != nil {
+		decoded, err := base64.StdEncoding.DecodeString(o.key)
+		if err != nil || len(decoded) == 0 {
 			return ErrInvalidKey
 		}
 	}

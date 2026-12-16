@@ -82,6 +82,29 @@ go run main.go download --server japan --output ./japan-assets --filter "**/*.pn
 | `-c, --max-concurrency <N>` | Maximum number of concurrent downloads (default: 10) |
 | `-v, --verbose` | Enable verbose logging |
 
+### Extracting Encrypted Assets & Battle Databases
+
+Extract encrypted `.zip` archives, `ExcelDB.db`, and standalone SQLCipher battle databases (`LogicEffectDataDBSchema.db`, `LevelSkillDataDBSchema.db`, `SkillVisualEffectDataDBSchema.db`) into deterministic JSON files:
+
+```bash
+# Recommended: pass the base64-encoded SQLCipher key via stdin (avoids exposing keys on argv)
+printf '%s\n' "$SQLCIPHER_KEY_B64" | ./assets-dumper extract --server japan --input ./TableBundles --output ./extracted --key-stdin
+
+# Backward-compatible flag form (mutually exclusive with --key-stdin)
+./assets-dumper x -s global -i ./Preload/TableBundles/LogicEffectDataDBSchema.db -o ./extracted -k "$SQLCIPHER_KEY_B64"
+```
+
+**Extract Parameters:**
+| Flag | Description |
+|------|-------------|
+| `-s, --server <server>` | Server schema set (`global` or `japan`) |
+| `-i, --input <path>` | Input file or directory containing encrypted assets |
+| `-o, --output <path>` | Output directory for extracted JSON files |
+| `-k, --key <base64>` | Base64-encoded SQLCipher key (mutually exclusive with `--key-stdin`) |
+| `--key-stdin` | Read a single base64-encoded SQLCipher key line from stdin |
+
+> **Note on private DAO modules:** Building `assets-dumper` from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE=github.com/arisu-archive`.
+
 ## 🔍 How It Works
 
 1. **Version Check**: First checks the current game version on the selected server
