@@ -65,6 +65,22 @@ jobs:
           export GIT_CONFIG_KEY_3="http.https://github.com/arisu-archive/arona-dao.git.extraheader"
           export GIT_CONFIG_VALUE_3="Authorization: basic ${AUTH_B64}"
           go mod download
+          versions="$(go list -m -f '{{.Path}} {{.Version}}' \
+            github.com/arisu-archive/memorypack-go/v2 \
+            github.com/arisu-archive/plana-flatbuffers \
+            github.com/arisu-archive/arona-flatbuffers \
+            github.com/arisu-archive/plana-dao \
+            github.com/arisu-archive/arona-dao)"
+          missing=()
+          while read -r mod ver; do
+            [ -n "$mod" ] || continue
+            if [ ! -f go.sum ] || ! grep -Fq "${mod} ${ver} h1:" go.sum || ! grep -Fq "${mod} ${ver}/go.mod h1:" go.sum; then
+              missing+=("$mod")
+            fi
+          done <<< "$versions"
+          if [ "${#missing[@]}" -gt 0 ]; then
+            go mod download "${missing[@]}"
+          fi
 
       - name: Setup environment
         run: |
@@ -141,6 +157,22 @@ jobs:
           export GIT_CONFIG_KEY_3="http.https://github.com/arisu-archive/arona-dao.git.extraheader"
           export GIT_CONFIG_VALUE_3="Authorization: basic ${AUTH_B64}"
           go mod download
+          versions="$(go list -m -f '{{.Path}} {{.Version}}' \
+            github.com/arisu-archive/memorypack-go/v2 \
+            github.com/arisu-archive/plana-flatbuffers \
+            github.com/arisu-archive/arona-flatbuffers \
+            github.com/arisu-archive/plana-dao \
+            github.com/arisu-archive/arona-dao)"
+          missing=()
+          while read -r mod ver; do
+            [ -n "$mod" ] || continue
+            if [ ! -f go.sum ] || ! grep -Fq "${mod} ${ver} h1:" go.sum || ! grep -Fq "${mod} ${ver}/go.mod h1:" go.sum; then
+              missing+=("$mod")
+            fi
+          done <<< "$versions"
+          if [ "${#missing[@]}" -gt 0 ]; then
+            go mod download "${missing[@]}"
+          fi
 
       - name: Prepare environment
         env:

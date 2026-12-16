@@ -39,7 +39,18 @@ cd assets-dumper
 
 ### 2. Build or Run Directly
 
+Building from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE=github.com/arisu-archive`. On a clean clone whose `go.sum` is missing entries for newly published `arisu-archive` modules, download those modules explicitly before building:
+
 ```bash
+# Configure private module resolution and download required arisu-archive modules
+export GOPRIVATE=github.com/arisu-archive
+go mod download \
+  github.com/arisu-archive/memorypack-go/v2 \
+  github.com/arisu-archive/plana-flatbuffers \
+  github.com/arisu-archive/arona-flatbuffers \
+  github.com/arisu-archive/plana-dao \
+  github.com/arisu-archive/arona-dao
+
 # Build the tool
 go build -o assets-dumper
 
