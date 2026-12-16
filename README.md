@@ -39,11 +39,21 @@ cd assets-dumper
 
 ### 2. Build or Run Directly
 
-Building from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE` limited to those two modules. Until tagged releases are published upstream, `go.mod` pins prerelease pseudo-versions of the upstream `arisu-archive` commits (with verified checksums in `go.sum`); tagged release bumps are handled separately via `.github/workflows/bump.yml`.
+Building from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE` limited to those two modules. Until tagged releases are published upstream, `go.mod` pins prerelease pseudo-versions of the upstream `arisu-archive` commits with verified checksums in `go.sum`; tagged release bumps are handled separately via `.github/workflows/bump.yml`.
+
+On a clean clone whose `go.sum` is missing archive checksums for any `arisu-archive` module (for example after updating a pin before tidying), download those modules explicitly before building:
 
 ```bash
 # Configure private module resolution for the two private DAO modules
 export GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
+
+# Optional: populate any missing arisu-archive checksums in go.sum
+go mod download \
+  github.com/arisu-archive/memorypack-go/v2 \
+  github.com/arisu-archive/plana-flatbuffers \
+  github.com/arisu-archive/arona-flatbuffers \
+  github.com/arisu-archive/plana-dao \
+  github.com/arisu-archive/arona-dao
 
 # Build the tool
 go build -o assets-dumper
