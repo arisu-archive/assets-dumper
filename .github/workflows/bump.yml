@@ -33,6 +33,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
       - name: Create read-only DAO token
         id: dao-read-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -51,7 +52,7 @@ jobs:
           FB_VER: ${{ inputs.flatbuffers_version }}
           DAO_VER: ${{ inputs.dao_version }}
           DAO_READ_TOKEN: ${{ steps.dao-read-token.outputs.token }}
-          GOPRIVATE: github.com/arisu-archive
+          GOPRIVATE: github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
           GIT_TERMINAL_PROMPT: "0"
         run: |
           set -euo pipefail

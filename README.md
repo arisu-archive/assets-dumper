@@ -39,17 +39,11 @@ cd assets-dumper
 
 ### 2. Build or Run Directly
 
-Building from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE=github.com/arisu-archive`. On a clean clone whose `go.sum` is missing entries for newly published `arisu-archive` modules, download those modules explicitly before building:
+Building from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE` limited to those two modules. Until tagged releases are published upstream, `go.mod` pins prerelease pseudo-versions of the upstream `arisu-archive` commits (with verified checksums in `go.sum`); tagged release bumps are handled separately via `.github/workflows/bump.yml`.
 
 ```bash
-# Configure private module resolution and download required arisu-archive modules
-export GOPRIVATE=github.com/arisu-archive
-go mod download \
-  github.com/arisu-archive/memorypack-go/v2 \
-  github.com/arisu-archive/plana-flatbuffers \
-  github.com/arisu-archive/arona-flatbuffers \
-  github.com/arisu-archive/plana-dao \
-  github.com/arisu-archive/arona-dao
+# Configure private module resolution for the two private DAO modules
+export GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
 
 # Build the tool
 go build -o assets-dumper
@@ -114,7 +108,7 @@ printf '%s\n' "$SQLCIPHER_KEY_B64" | ./assets-dumper extract --server japan --in
 | `-k, --key <base64>` | Base64-encoded SQLCipher key (mutually exclusive with `--key-stdin`) |
 | `--key-stdin` | Read a single base64-encoded SQLCipher key line from stdin |
 
-> **Note on private DAO modules:** Building `assets-dumper` from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE=github.com/arisu-archive`.
+> **Note on private DAO modules:** Building `assets-dumper` from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao`.
 
 ## 🔍 How It Works
 
