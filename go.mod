@@ -9,9 +9,9 @@ require (
 	github.com/arisu-archive/arona-dao v0.0.0-20261216085912-b13950f95d06
 	github.com/arisu-archive/arona-flatbuffers v0.14.1-0.20261216040704-8bec45cc53d2
 	github.com/arisu-archive/bluearchive-fbs-utils v0.0.0-20260824210021-d8b78076e87f
-	github.com/arisu-archive/memorypack-go/v2 v2.0.1-0.20261215223231-49d3fb79fb81
-	github.com/arisu-archive/plana-dao v0.0.0-20261216085928-b035017fcc99
-	github.com/arisu-archive/plana-flatbuffers v0.19.1-0.20261216040710-344ff61b6fc7
+	github.com/arisu-archive/memorypack-go/v2 v2.1.0
+	github.com/arisu-archive/plana-dao v1.1.0
+	github.com/arisu-archive/plana-flatbuffers v0.21.0
 	github.com/bmatcuk/doublestar/v4 v4.10.0
 	github.com/go-resty/resty/v2 v2.17.2
 	github.com/google/uuid v1.6.0
