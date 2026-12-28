@@ -1,10 +1,13 @@
 package japan
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"io"
+	"slices"
 
 	"github.com/arisu-archive/memorypack-go/v2"
 
@@ -66,19 +69,28 @@ func (cr *CatalogRetriever) CollectAllResources(ctx context.Context) ([]resource
 	return resources, nil
 }
 
-// GetCatalog retrieves and parses catalog resources from the catalog.
-func (cr *CatalogRetriever) GetTableCatalog(ctx context.Context) (*TableCatalog, error) {
+func (cr *CatalogRetriever) getTableCatalogRaw(ctx context.Context) (*TableCatalog, []byte, error) {
 	tableCatalogData, err := cr.getResource(ctx, "TableBundles/TableCatalog.bytes")
 	if err != nil {
-		return nil, fmt.Errorf("failed to get table catalog: %w", err)
+		return nil, nil, fmt.Errorf("failed to get table catalog: %w", err)
 	}
 
-	var tableCatalog TableCatalog
-	if decodeErr := memorypack.Deserialize(tableCatalogData, &tableCatalog); decodeErr != nil {
-		return nil, fmt.Errorf("failed to unmarshal table catalog: %w", decodeErr)
+	tableCatalog, decodeErr := ParseTableCatalog(tableCatalogData)
+	if decodeErr != nil {
+		return nil, nil, decodeErr
 	}
 
-	return &tableCatalog, nil
+	return tableCatalog, tableCatalogData, nil
+}
+
+// GetTableCatalog retrieves and parses the table catalog.
+func (cr *CatalogRetriever) GetTableCatalog(ctx context.Context) (*TableCatalog, error) {
+	tableCatalog, _, err := cr.getTableCatalogRaw(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return tableCatalog, nil
 }
 
 func (cr *CatalogRetriever) GetMediaCatalog(ctx context.Context) (*MediaCatalog, error) {
@@ -111,19 +123,38 @@ func (cr *CatalogRetriever) GetBundleDownloadInfo(ctx context.Context) (*BundleD
 
 // GetTableResources retrieves and parses table resources from the catalog.
 func (cr *CatalogRetriever) GetTableResources(ctx context.Context) ([]resourceapi.Resource, error) {
-	tableCatalog, err := cr.GetTableCatalog(ctx)
+	tableCatalog, rawData, err := cr.getTableCatalogRaw(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get table catalog: %w", err)
 	}
 
-	resources := []resourceapi.Resource{}
+	resources := make(
+		[]resourceapi.Resource,
+		0,
+		1+len(tableCatalog.TableBundles)+len(tableCatalog.TablePatchPack),
+	)
+	resources = append(resources, resourceapi.Resource{
+		Path: "TableBundles/TableCatalog.bytes",
+		Size: int64(len(rawData)),
+		Hash: fmt.Sprintf("%08x", crc32.ChecksumIEEE(rawData)),
+	})
 	for _, tableBundle := range tableCatalog.TableBundles {
 		resources = append(resources, resourceapi.Resource{
 			Path: "TableBundles/" + tableBundle.Path,
 			Size: tableBundle.Bytes,
-			Hash: fmt.Sprintf("%x", tableBundle.Crc),
+			Hash: fmt.Sprintf("%08x", tableBundle.Crc),
 		})
 	}
+	for _, pack := range tableCatalog.TablePatchPack {
+		resources = append(resources, resourceapi.Resource{
+			Path: "TableBundles/" + pack.Name,
+			Size: pack.Size,
+			Hash: fmt.Sprintf("%08x", pack.Crc),
+		})
+	}
+	slices.SortFunc(resources, func(a, b resourceapi.Resource) int {
+		return cmp.Compare(a.Path, b.Path)
+	})
 	return resources, nil
 }
 
@@ -134,14 +165,17 @@ func (cr *CatalogRetriever) GetMediaResources(ctx context.Context) ([]resourceap
 		return nil, fmt.Errorf("failed to get media catalog: %w", err)
 	}
 
-	resources := []resourceapi.Resource{}
+	resources := make([]resourceapi.Resource, 0, len(mediaCatalog.MediaBundles))
 	for _, mediaBundle := range mediaCatalog.MediaBundles {
 		resources = append(resources, resourceapi.Resource{
 			Path: "MediaResources/" + mediaBundle.Path,
 			Size: mediaBundle.Bytes,
-			Hash: fmt.Sprintf("%x", mediaBundle.Crc),
+			Hash: fmt.Sprintf("%08x", mediaBundle.Crc),
 		})
 	}
+	slices.SortFunc(resources, func(a, b resourceapi.Resource) int {
+		return cmp.Compare(a.Path, b.Path)
+	})
 	return resources, nil
 }
 
@@ -152,13 +186,16 @@ func (cr *CatalogRetriever) GetBundleResources(ctx context.Context) ([]resourcea
 		return nil, fmt.Errorf("failed to get bundle download info: %w", err)
 	}
 
-	resources := []resourceapi.Resource{}
+	resources := make([]resourceapi.Resource, 0, len(bundleDownloadInfo.FullPatchPacks))
 	for _, resource := range bundleDownloadInfo.FullPatchPacks {
 		resources = append(resources, resourceapi.Resource{
 			Path: "Android_PatchPack/" + resource.PackName,
 			Size: resource.PackSize,
-			Hash: fmt.Sprintf("%x", resource.Crc),
+			Hash: fmt.Sprintf("%08x", resource.Crc),
 		})
 	}
+	slices.SortFunc(resources, func(a, b resourceapi.Resource) int {
+		return cmp.Compare(a.Path, b.Path)
+	})
 	return resources, nil
 }
