@@ -920,3 +920,49 @@ func TestJapanSameNamedTableOverlapAndAdjacentEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestBattleAndExcelDBUppercaseExtensionParity(t *testing.T) {
+	t.Parallel()
+
+	key := randomKey(t)
+	tc := regionTestCase{
+		name:         "japan",
+		server:       resourceapi.ServerJapan,
+		encodeLogic:  encodeJapanLogicEffect,
+		encodeSkill:  encodeJapanSkillLogic,
+		encodeVisual: encodeJapanSkillVisual,
+	}
+	srcDir, _ := populateRegionBattleFixtures(t, tc, key)
+	buildOverlapDBFixture(t, filepath.Join(srcDir, "ExcelDB.db"), key)
+
+	dbStems := []string{
+		"ExcelDB",
+		"LevelSkillDataDBSchema",
+		"LogicEffectDataDBSchema",
+		"SkillVisualEffectDataDBSchema",
+	}
+	client := extractor.New(resourceapi.ServerJapan, extractor.WithKey(key))
+
+	for _, stem := range dbStems {
+		t.Run(stem, func(t *testing.T) {
+			t.Parallel()
+			payload, err := os.ReadFile(filepath.Join(srcDir, stem+".db"))
+			require.NoError(t, err)
+
+			lowerIn := filepath.Join(t.TempDir(), stem+".db")
+			upperIn := filepath.Join(t.TempDir(), stem+".DB")
+			require.NoError(t, os.WriteFile(lowerIn, payload, 0o600))
+			require.NoError(t, os.WriteFile(upperIn, payload, 0o600))
+
+			lowerOut := t.TempDir()
+			upperOut := t.TempDir()
+			require.NoError(t, client.Extract(context.Background(), lowerIn, lowerOut))
+			require.NoError(t, client.Extract(context.Background(), upperIn, upperOut))
+
+			lowerHashes := hashDirectoryFiles(t, lowerOut)
+			upperHashes := hashDirectoryFiles(t, upperOut)
+			require.NotEmpty(t, lowerHashes)
+			assert.Equal(t, lowerHashes, upperHashes)
+		})
+	}
+}

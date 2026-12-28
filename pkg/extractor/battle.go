@@ -146,7 +146,12 @@ func (s *battleSpool) Close() error {
 }
 
 func battleDBKindByPath(filePath string) (battleDBKind, bool) {
-	switch filepath.Base(filePath) {
+	base := filepath.Base(filePath)
+	ext := filepath.Ext(base)
+	if !strings.EqualFold(ext, ".db") {
+		return battleDBUnknown, false
+	}
+	switch strings.TrimSuffix(base, ext) + ".db" {
 	case battleDBLogicEffectFile:
 		return battleDBLogicEffect, true
 	case battleDBLevelSkillFile:

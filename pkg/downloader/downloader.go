@@ -51,7 +51,7 @@ func (d *Downloader) DownloadAll(ctx context.Context, files []string, outputDir 
 	return nil
 }
 
-// download downloads a resource and writes it to the output directory.
+// download downloads a resource and writes it atomically to the output directory.
 func (d *Downloader) download(ctx context.Context, resourcePath, outputDir string, p *mpb.Progress) error {
 	fullPath := filepath.Join(outputDir, resourcePath)
 
@@ -61,28 +61,79 @@ func (d *Downloader) download(ctx context.Context, resourcePath, outputDir strin
 	}
 	defer reader.Close()
 
-	if makeErr := os.MkdirAll(filepath.Dir(fullPath), 0o755); makeErr != nil {
+	dir := filepath.Dir(fullPath)
+	if makeErr := os.MkdirAll(dir, 0o755); makeErr != nil {
 		return fmt.Errorf("failed to create directory for %s: %w", resourcePath, makeErr)
 	}
 
-	file, err := os.Create(fullPath)
-	if err != nil {
-		return fmt.Errorf("failed to create file %s: %w", fullPath, err)
+	if info, statErr := os.Stat(fullPath); statErr == nil && info.IsDir() {
+		return fmt.Errorf("failed to create file %s: target is a directory", fullPath)
 	}
-	defer file.Close()
 
 	bar := createProgressBar(p, resourcePath, size)
-	if _, writeErr := io.Copy(bar.ProxyWriter(file), reader); writeErr != nil {
+	written, writeErr := writeFileAtomically(fullPath, resourcePath, bar.ProxyReader(reader), size)
+	if writeErr != nil {
 		bar.Abort(true)
-		return fmt.Errorf("failed to write resource %s: %w", resourcePath, writeErr)
+		return writeErr
 	}
 
-	if size == 0 {
-		bar.SetTotal(0, true)
+	if size <= 0 {
+		bar.SetTotal(written, true)
 	}
 	bar.Wait()
 	slog.DebugContext(ctx, "wrote resource", "path", fullPath)
 	return nil
+}
+
+func writeFileAtomically(fullPath, resourcePath string, reader io.Reader, expectedSize int64) (int64, error) {
+	tmpFile, err := os.CreateTemp(filepath.Dir(fullPath), ".download-*.tmp")
+	if err != nil {
+		return 0, fmt.Errorf("failed to create file %s: %w", fullPath, err)
+	}
+	tmpPath := tmpFile.Name()
+	closed := false
+	committed := false
+	defer func() {
+		if !closed {
+			_ = tmpFile.Close()
+		}
+		if !committed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	written, copyErr := io.Copy(tmpFile, reader)
+	if copyErr != nil {
+		return written, fmt.Errorf("failed to write resource %s: %w", resourcePath, copyErr)
+	}
+	if expectedSize > 0 && written != expectedSize {
+		if written < expectedSize {
+			return written, fmt.Errorf(
+				"failed to write resource %s: wrote %d of %d bytes: %w",
+				resourcePath,
+				written,
+				expectedSize,
+				io.ErrUnexpectedEOF,
+			)
+		}
+		return written, fmt.Errorf(
+			"failed to write resource %s: wrote %d bytes, expected %d",
+			resourcePath,
+			written,
+			expectedSize,
+		)
+	}
+
+	closed = true
+	if closeErr := tmpFile.Close(); closeErr != nil {
+		return written, fmt.Errorf("failed to close temp file for %s: %w", resourcePath, closeErr)
+	}
+
+	if renameErr := os.Rename(tmpPath, fullPath); renameErr != nil {
+		return written, fmt.Errorf("failed to commit resource %s: %w", fullPath, renameErr)
+	}
+	committed = true
+	return written, nil
 }
 
 // createProgressBar creates a progress bar for a resource download.

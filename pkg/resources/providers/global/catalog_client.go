@@ -2,10 +2,21 @@ package global
 
 import (
 	"context"
+	"crypto/md5" //nolint:gosec //False positive: Using MD5 is not our choice.
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/arisu-archive/memorypack-go/v2"
+
+	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+	"github.com/arisu-archive/assets-dumper/pkg/resources/providers/shared"
+)
+
+const (
+	bundleCatalogJSONPath  = "Catalog/Android/catalog_Android.json"
+	bundleCatalogBytesPath = "Catalog/Android/catalog_Android.bytes"
 )
 
 // CatalogRetriever is a client for the catalog.
@@ -24,19 +35,14 @@ func (cr *CatalogRetriever) getResource(ctx context.Context, path string) ([]byt
 	return cr.client.DownloadResourceToFile(ctx, path)
 }
 
-// GetCatalog retrieves and parses catalog resources from the catalog.
+// GetTableCatalog retrieves and parses the table catalog.
 func (cr *CatalogRetriever) GetTableCatalog(ctx context.Context) (*TableCatalog, error) {
 	tableCatalogData, err := cr.getResource(ctx, "Catalog/TableBundles/TableCatalog.bytes")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get table catalog: %w", err)
 	}
 
-	var tableCatalog TableCatalog
-	if decodeErr := memorypack.Deserialize(tableCatalogData, &tableCatalog); decodeErr != nil {
-		return nil, fmt.Errorf("failed to unmarshal table catalog: %w", decodeErr)
-	}
-
-	return &tableCatalog, nil
+	return ParseTableCatalog(tableCatalogData)
 }
 
 func (cr *CatalogRetriever) GetMediaCatalog(ctx context.Context) (*MediaCatalog, error) {
@@ -54,9 +60,32 @@ func (cr *CatalogRetriever) GetMediaCatalog(ctx context.Context) (*MediaCatalog,
 }
 
 func (cr *CatalogRetriever) GetBundleDownloadInfo(ctx context.Context) (any, error) {
-	bundleDownloadInfoData, err := cr.getResource(ctx, "Catalog/Android/catalog_Android.json")
+	manifest, err := cr.client.getResourceData(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get resource manifest: %w", err)
+	}
+
+	entry, found := findBundleCatalogEntry(manifest.Resources)
+	if !found {
+		return nil, fmt.Errorf(
+			"bundle download info catalog not declared in manifest: %w",
+			shared.ErrResourceNotFound,
+		)
+	}
+
+	bundleDownloadInfoData, err := cr.getResource(ctx, entry.resource.ResourcePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get bundle download info: %w", err)
+	}
+
+	if entry.isBinary {
+		if verifyErr := verifyManifestResource(entry.resource, bundleDownloadInfoData); verifyErr != nil {
+			return nil, fmt.Errorf("failed to verify bundle download info: %w", verifyErr)
+		}
+		return resourceapi.RawCatalog{
+			Ext:  ".bytes",
+			Data: bundleDownloadInfoData,
+		}, nil
 	}
 
 	var bundleDownloadInfo any
@@ -65,4 +94,48 @@ func (cr *CatalogRetriever) GetBundleDownloadInfo(ctx context.Context) (any, err
 	}
 
 	return &bundleDownloadInfo, nil
+}
+
+type bundleCatalogEntry struct {
+	resource Resource
+	isBinary bool
+}
+
+func findBundleCatalogEntry(resources []Resource) (bundleCatalogEntry, bool) {
+	var jsonEntry *Resource
+	for i := range resources {
+		switch resources[i].ResourcePath {
+		case bundleCatalogBytesPath:
+			return bundleCatalogEntry{resource: resources[i], isBinary: true}, true
+		case bundleCatalogJSONPath:
+			jsonEntry = &resources[i]
+		default:
+		}
+	}
+	if jsonEntry != nil {
+		return bundleCatalogEntry{resource: *jsonEntry, isBinary: false}, true
+	}
+	return bundleCatalogEntry{}, false
+}
+
+func verifyManifestResource(entry Resource, data []byte) error {
+	if int64(len(data)) != entry.ResourceSize {
+		return fmt.Errorf(
+			"size mismatch for %s: got %d bytes, expected %d",
+			entry.ResourcePath,
+			len(data),
+			entry.ResourceSize,
+		)
+	}
+	sum := md5.Sum(data) //nolint:gosec //False positive: Using MD5 is not our choice.
+	actualHash := hex.EncodeToString(sum[:])
+	if !strings.EqualFold(actualHash, entry.ResourceHash) {
+		return fmt.Errorf(
+			"md5 mismatch for %s: got %s, expected %s",
+			entry.ResourcePath,
+			actualHash,
+			entry.ResourceHash,
+		)
+	}
+	return nil
 }

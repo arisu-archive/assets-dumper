@@ -14,12 +14,12 @@ A powerful CLI tool designed to extract and download game assets from Blue Archi
 
 ### ✨ Key Features
 
-- **📊 Version Checking**: Verify game versions before extraction
-- **📦 Complete Asset Dump**: Extract all assets from game files
-- **⚡ Parallel Downloads**: Accelerate extraction with concurrent processing
-- **🔍 Asset Filtering**: Target specific assets using glob patterns
-- **🔐 Decryption Support**: Handle encrypted game assets automatically
-- **🌍 Multi-Region Support**: Compatible with both Global and Japan game servers
+- **📊 Version Checking**: Verify game and patch versions before downloading
+- **📦 Complete Asset & Catalog Dump**: Download game assets and export JSON or raw binary catalogs
+- **⚡ Parallel Atomic Downloads**: Concurrent downloads with hash-based caching and atomic temp-file writes
+- **🔍 Asset Filtering**: Target specific assets using `doublestar` glob patterns
+- **🔐 Decryption & Raw Extraction**: Decrypt legacy tables/SQLCipher battle DBs to JSON, or stream verified binary `rawdata/` via `--catalog`
+- **🌍 Multi-Region Support**: Compatible with both Global (`global`/`gl`) and Japan (`japan`/`jp`) game servers
 
 ## 📋 Prerequisites
 
@@ -78,28 +78,63 @@ go run main.go version --server global
 
 ### Downloading Game Assets
 
-Extract assets from a specific game server with optional filtering:
+Download assets from a specific game server with optional `doublestar` glob filtering (cached files matching the server hash are skipped automatically, and downloads are committed atomically via temporary files):
 
 ```bash
 # Download all assets from global server
 go run main.go download --server global --output ./output
 
-# Download only specific assets using glob pattern
+# Download only specific assets using a glob pattern
 go run main.go download --server japan --output ./japan-assets --filter "**/*.png" --max-concurrency 20
 ```
 
-**Parameters:**
+#### Downloading Ground & Motion Assets (`TableCatalog` + Rawdata Archives)
+
+To fetch the archives required for catalog-driven `rawdata/` extraction (including `TableCatalog.bytes`):
+
+```bash
+# Japan: TableCatalog.bytes, RootMotion, PropRootMotion, and all nested TablePatchPack_*.zip archives
+./assets-dumper dl -s japan -o ./jp-assets \
+  -f 'TableBundles/{TableCatalog.bytes,RootMotion.zip,PropRootMotion.zip,TablePatchPack_*.zip}'
+
+# Global: TableCatalog.bytes plus Preload and GameData TableBundles archives
+./assets-dumper dl -s global -o ./gl-assets \
+  -f '{Catalog/TableBundles/TableCatalog.bytes,{Preload,GameData}/TableBundles/*.zip}'
+```
+
+**Download Parameters:**
 | Flag | Description |
 |------|-------------|
-| `-s, --server <server>` | Server to download from (global/japan) |
+| `-s, --server <server>` | Server to download from (`global`/`gl` or `japan`/`jp`) |
 | `-o, --output <path>` | Path to download assets to |
-| `-f, --filter <glob>` | Glob pattern to filter assets (default: "**") |
-| `-c, --max-concurrency <N>` | Maximum number of concurrent downloads (default: 10) |
+| `-f, --filter <glob>` | `doublestar` glob pattern to filter assets (default: `"**"`; invalid patterns return an error) |
+| `-c, --max-concurrency <N>` | Maximum number of concurrent downloads (default: `10`) |
+| `--version <ver>` | Specific game version to download (must be paired with `--patch`) |
+| `--patch <ver>` | Specific patch version to download (must be paired with `--version`) |
 | `-v, --verbose` | Enable verbose logging |
+
+### Retrieving Catalogs
+
+Dump the parsed table, media, and bundle catalogs for a server:
+
+```bash
+# Export catalogs for Global or Japan
+./assets-dumper catalog --server global --output ./catalogs
+./assets-dumper c -s jp -o ./catalogs --version 1.76.488433
+```
+
+`TableBundles.json` and `MediaResources.json` are written as JSON. `BundleDownloadInfo` is written as `BundleDownloadInfo.json` when served as JSON, or written verbatim as `BundleDownloadInfo.bytes` (after size and MD5 verification) when the Global manifest declares binary `catalog_Android.bytes`.
+
+**Catalog Parameters:**
+| Flag | Description |
+|------|-------------|
+| `-s, --server <server>` | Server to retrieve catalogs from (`global`/`gl` or `japan`/`jp`) |
+| `-o, --output <path>` | Directory to write catalog files to |
+| `--version, --ver <ver>` | Optional game version override |
 
 ### Extracting Encrypted Assets & Battle Databases
 
-Extract encrypted `.zip` archives, `ExcelDB.db`, and standalone SQLCipher battle databases (`LogicEffectDataDBSchema.db`, `LevelSkillDataDBSchema.db`, `SkillVisualEffectDataDBSchema.db`) into deterministic JSON files:
+Without `--catalog`, `extract` (`x`) runs in legacy mode: it extracts encrypted `.zip` archives (`Battle.zip`, `Excel.zip`, `Module.zip`, `ConquestMap.zip`, `HexaMap.zip`), `ExcelDB.db`, and standalone SQLCipher battle databases (`LogicEffectDataDBSchema.db`, `LevelSkillDataDBSchema.db`, `SkillVisualEffectDataDBSchema.db`) into deterministic JSON files (preserving the existing `Battle.zip` layout where `Battle/obstacledata.json` remains raw binary and JSON consumers should read `Battle/obstacledata_memorypack.json`):
 
 ```bash
 # Recommended: pass the base64-encoded SQLCipher key via stdin (avoids exposing keys on argv)
@@ -109,14 +144,64 @@ printf '%s\n' "$SQLCIPHER_KEY_B64" | ./assets-dumper extract --server japan --in
 ./assets-dumper x -s global -i ./Preload/TableBundles/LogicEffectDataDBSchema.db -o ./extracted -k "$SQLCIPHER_KEY_B64"
 ```
 
+In legacy mode without `--catalog`:
+- Directory inputs skip nested `TablePatchPack_*.zip` archives with a warning prompting you to rerun with `--catalog`.
+- Passing a nested `TablePatchPack_*.zip` file directly as `-i` fails with an error instructing you to supply `--catalog`.
+
+### Extracting Raw Ground & Motion Binaries (`--catalog`)
+
+Pass `--catalog` pointing to the server-matching `TableCatalog.bytes` to enable streaming raw binary extraction. This mode reads archive names and `Includes` paths (plus Japan outer/inner archive sizes and CRC32 checksums, and any nonzero Global archive CRCs) from `TableCatalog.bytes`, derives ZipCrypto passwords from the catalog's exact-case archive names (even when outer `TablePatchPack` entries are lowercased), and writes a uniform cross-region `rawdata/` tree. Because Global 4-field `TableBundle` records omit archive size and currently store `Crc: 0`, fresh Global `dl` runs verify HTTP status and known response `Content-Length`, repeat `dl` runs compare cached files against manifest MD5, and Global `x` verifies per-member ZIP sizes and CRC32 plus any nonzero archive CRC—keep `TableCatalog.bytes` and the `.zip` archives from the same download:
+
+```bash
+# Japan: extract nested TablePatchPack_*.zip, RootMotion.zip, and PropRootMotion.zip
+./assets-dumper x -s japan -i ./jp-assets/TableBundles -o ./jp-raw \
+  --catalog ./jp-assets/TableBundles/TableCatalog.bytes
+
+# Global: extract standalone Preload/GameData TableBundles into the same rawdata/ layout
+./assets-dumper x -s global -i ./gl-assets -o ./gl-raw \
+  --catalog ./gl-assets/Catalog/TableBundles/TableCatalog.bytes
+
+# Single-file extraction also works with --catalog
+./assets-dumper x -s global -i ./gl-assets/GameData/TableBundles/hod.zip -o ./gl-raw \
+  --catalog ./gl-assets/Catalog/TableBundles/TableCatalog.bytes
+```
+
+**Output `rawdata/` Layout:**
+
+```text
+output/
+└── rawdata/
+    ├── ground/
+    │   ├── grid/           # GroundGridFlat FlatBuffers (.bytes, unencrypted)
+    │   ├── nodelayer/      # GroundNodeLayerFlat FlatBuffers (*_nodelayer.bytes, unencrypted)
+    │   └── stage/
+    │       └── bytes/      # MemoryPack StageSaveData (.bytes) and raw Unity YAML lighting files (.wlt)
+    ├── rootmotion/         # RootMotionFlat FlatBuffers (.bytes, unencrypted)
+    └── proprootmotion/     # PropRootMotionFlat FlatBuffers (.bytes, unencrypted)
+```
+
+> [!NOTE]
+> - Companion files under `rawdata/ground/stage/bytes/` such as `.wlt` lighting assets are preserved verbatim with their original filenames and extensions.
+> - `rawdata/ground/module` (`Module.zip`) is intentionally excluded from `--catalog` raw extraction and remains handled by legacy extraction without `--catalog`.
+> - `--catalog` is mutually exclusive with `-k, --key` and `--key-stdin`.
+
 **Extract Parameters:**
 | Flag | Description |
 |------|-------------|
-| `-s, --server <server>` | Server schema set (`global` or `japan`) |
+| `-s, --server <server>` | Server schema set (`global`/`gl` or `japan`/`jp`) |
 | `-i, --input <path>` | Input file or directory containing encrypted assets |
-| `-o, --output <path>` | Output directory for extracted JSON files |
-| `-k, --key <base64>` | Base64-encoded SQLCipher key (mutually exclusive with `--key-stdin`) |
-| `--key-stdin` | Read a single base64-encoded SQLCipher key line from stdin |
+| `-o, --output <path>` | Output directory for extracted files |
+| `-k, --key <base64>` | Base64-encoded SQLCipher key (mutually exclusive with `--key-stdin` and `--catalog`) |
+| `--key-stdin` | Read a single base64-encoded SQLCipher key line from stdin (mutually exclusive with `--key` and `--catalog`) |
+| `--catalog <path>` | Path to `TableCatalog.bytes` for streaming `rawdata/` binary extraction (mutually exclusive with `--key` and `--key-stdin`) |
+
+### Archive Integrity & Safety Checks
+
+Both legacy and `--catalog` extraction enforce strict archive and filesystem integrity checks:
+
+- **Full ZIP verification**: Every encrypted and plain ZIP entry is verified for uncompressed byte length and CRC32 checksum; encrypted DEFLATE entries and plain entries without data descriptors also verify that no trailing compressed bytes remain after DEFLATE EOF (plain entries with data descriptors rely on `archive/zip` data-descriptor CRC32 verification). In `--catalog` mode, unexpected or missing archive entries fail immediately; outer and inner archive sizes and CRC32 checksums are enforced against `TableCatalog.bytes` for Japan (and for any nonzero Global `Crc` entries). For Global archives with omitted size/`Crc: 0`, fresh `dl` runs verify HTTP status and known response length, repeat `dl` runs compare cached files against manifest MD5, and `x` verifies per-member ZIP sizes and CRC32 (use `TableCatalog.bytes` and ZIPs from the same download).
+- **Fail closed on corruption**: Corrupt or truncated encrypted ZIP archives fail with a non-zero exit code instead of silently writing partial JSON or dropping tables.
+- **Confined atomic writes**: Extracted outputs are restricted to the target output directory via `os.Root` (blocking path traversal and symlink escapes), checked for case-insensitive destination collisions (across all matched targets in `--catalog` mode, and per archive in legacy mode), and written to temporary files before atomic rename so failed runs do not leave half-written files behind.
 
 > **Note on private DAO modules:** Building `assets-dumper` from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao`.
 

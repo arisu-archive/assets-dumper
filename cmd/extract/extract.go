@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -11,6 +12,7 @@ import (
 	"github.com/arisu-archive/assets-dumper/cmd"
 	"github.com/arisu-archive/assets-dumper/pkg/extractor"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+	"github.com/arisu-archive/assets-dumper/pkg/resources"
 )
 
 const maxKeyStdinBytes = 4096
@@ -34,9 +36,10 @@ func NewCommand() Command {
 		Aliases: []string{"x"},
 		Use:     "extract --input <path> --output <path> --server <server>",
 		Short:   "Extract the encrypted assets from the input path",
-		Example: "assets-dumper x -i ./input -o ./output -s global",
-		Args:    cobra.NoArgs,
-		RunE:    cmd.RunE("extract", e.execute),
+		Example: "assets-dumper x -i ./input -o ./output -s global\n" +
+			"assets-dumper x -i ./TableBundles -o ./output -s japan --catalog ./TableBundles/TableCatalog.bytes",
+		Args: cobra.NoArgs,
+		RunE: cmd.RunE("extract", e.execute),
 	}
 
 	command.Flags().StringVarP(&e.opts.server, "server", "s", "", "server to extract assets from")
@@ -49,6 +52,10 @@ func NewCommand() Command {
 	command.Flags().BoolVar(
 		&e.opts.keyStdin, "key-stdin", false,
 		"read base64-encoded sqlcipher database key from stdin",
+	)
+	command.Flags().StringVar(
+		&e.opts.catalogPath, "catalog", "",
+		"path to TableCatalog.bytes for streaming rawdata extraction (mutually exclusive with --key and --key-stdin)",
 	)
 	if err := command.MarkFlagRequired("input"); err != nil {
 		panic(err)
@@ -67,8 +74,8 @@ func NewCommand() Command {
 
 func (c *command) execute(cobraCmd *cobra.Command, _ []string) error {
 	ctx := cobraCmd.Context()
-	if cobraCmd.Flags().Changed("key") && c.opts.keyStdin {
-		return fmt.Errorf("invalid options: %w", ErrConflictingKeyFlags)
+	if flagErr := c.validateFlagConflicts(cobraCmd); flagErr != nil {
+		return fmt.Errorf("invalid options: %w", flagErr)
 	}
 	if err := c.opts.Validate(); err != nil {
 		return fmt.Errorf("invalid options: %w", err)
@@ -79,7 +86,7 @@ func (c *command) execute(cobraCmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("invalid server: %s", c.opts.server)
 	}
 
-	opts, err := c.extractorOptions(cobraCmd)
+	opts, err := c.extractorOptions(cobraCmd, s)
 	if err != nil {
 		return err
 	}
@@ -92,7 +99,34 @@ func (c *command) execute(cobraCmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func (c *command) extractorOptions(cobraCmd *cobra.Command) ([]extractor.Option, error) {
+func (c *command) validateFlagConflicts(cobraCmd *cobra.Command) error {
+	catalogChanged := cobraCmd.Flags().Changed("catalog")
+	keyChanged := cobraCmd.Flags().Changed("key")
+
+	if (catalogChanged || c.opts.catalogPath != "") && (keyChanged || c.opts.key != "" || c.opts.keyStdin) {
+		return ErrConflictingCatalogFlags
+	}
+	if catalogChanged && strings.TrimSpace(c.opts.catalogPath) == "" {
+		return ErrInvalidCatalogPath
+	}
+	if keyChanged && c.opts.keyStdin {
+		return ErrConflictingKeyFlags
+	}
+	return nil
+}
+
+func (c *command) extractorOptions(cobraCmd *cobra.Command, server resourceapi.Server) ([]extractor.Option, error) {
+	if c.opts.catalogPath != "" {
+		catalogData, readErr := os.ReadFile(c.opts.catalogPath)
+		if readErr != nil {
+			return nil, fmt.Errorf("failed to read table catalog: %w", readErr)
+		}
+		archives, parseErr := resources.ParseTableCatalog(server, catalogData)
+		if parseErr != nil {
+			return nil, fmt.Errorf("failed to parse table catalog: %w", parseErr)
+		}
+		return []extractor.Option{extractor.WithCatalog(archives)}, nil
+	}
 	if c.opts.keyStdin {
 		key, err := readKeyFromStdin(cobraCmd.InOrStdin())
 		if err != nil {

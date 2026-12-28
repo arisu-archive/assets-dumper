@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -13,9 +14,25 @@ import (
 	"github.com/arisu-archive/assets-dumper/pkg/resources"
 )
 
+// ClientFactory constructs a resource client for the requested server.
+type ClientFactory func(server resourceapi.Server) (resourceapi.Client, error)
+
+// Option configures a catalog command instance.
+type Option func(*command)
+
+// WithClientFactory overrides the default resource client constructor.
+func WithClientFactory(factory ClientFactory) Option {
+	return func(c *command) {
+		if factory != nil {
+			c.newClient = factory
+		}
+	}
+}
+
 type command struct {
-	cmd  *cobra.Command
-	opts options
+	cmd       *cobra.Command
+	opts      options
+	newClient ClientFactory
 }
 
 type Command interface {
@@ -26,8 +43,16 @@ func (c *command) Command() *cobra.Command {
 	return c.cmd
 }
 
-func NewCommand() Command {
-	c := &command{}
+func NewCommand(opts ...Option) Command {
+	c := &command{
+		newClient: resources.NewClient,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(c)
+		}
+	}
+
 	command := &cobra.Command{
 		Aliases: []string{"c"},
 		Use:     "catalog --server <jp|gl> --output <path>",
@@ -58,10 +83,11 @@ func (c *command) execute(cobraCmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("invalid server: %s", c.opts.server)
 	}
 
-	client, err := resources.NewClient(s)
+	client, err := c.newClient(s)
 	if err != nil {
 		return fmt.Errorf("failed to create client: %w", err)
 	}
+	versionedClient := client.WithVersion(c.opts.version)
 
 	bundles := []resourceapi.CatalogType{
 		resourceapi.CatalogTypeTableBundle,
@@ -71,26 +97,95 @@ func (c *command) execute(cobraCmd *cobra.Command, _ []string) error {
 
 	// Loop through all the bundles types.
 	for _, bundle := range bundles {
-		catalog, getErr := client.WithVersion(c.opts.version).GetCatalog(ctx, bundle)
+		catalog, getErr := versionedClient.GetCatalog(ctx, bundle)
 		if getErr != nil {
 			return fmt.Errorf("failed to get resource: %w", getErr)
 		}
 
-		// Dump the catalog to the output path
-		if makeErr := os.MkdirAll(c.opts.output, 0o755); makeErr != nil {
-			return fmt.Errorf("failed to create output directory: %w", makeErr)
-		}
-
-		// Write the catalog to the output path
-		payload, encodeErr := json.Marshal(catalog)
-		if encodeErr != nil {
-			return fmt.Errorf("failed to marshal catalog: %w", encodeErr)
-		}
-		fullPath := filepath.Join(c.opts.output, fmt.Sprintf("%s.json", bundle))
-		if writeErr := os.WriteFile(fullPath, payload, 0o600); writeErr != nil {
-			return fmt.Errorf("failed to write catalog: %w", writeErr)
+		if writeErr := writeCatalogOutput(c.opts.output, bundle, catalog); writeErr != nil {
+			return writeErr
 		}
 	}
 
+	return nil
+}
+
+func writeCatalogOutput(outputDir string, bundle resourceapi.CatalogType, catalog any) error {
+	ext, payload, err := encodeCatalogPayload(bundle, catalog)
+	if err != nil {
+		return err
+	}
+
+	// Dump the catalog to the output path.
+	if makeErr := os.MkdirAll(outputDir, 0o755); makeErr != nil {
+		return fmt.Errorf("failed to create output directory: %w", makeErr)
+	}
+
+	fullPath := filepath.Join(outputDir, fmt.Sprintf("%s%s", bundle, ext))
+	return writeFileAtomic(outputDir, fullPath, payload)
+}
+
+func encodeCatalogPayload(bundle resourceapi.CatalogType, catalog any) (string, []byte, error) {
+	switch raw := catalog.(type) {
+	case resourceapi.RawCatalog:
+		if err := validateCatalogExt(raw.Ext); err != nil {
+			return "", nil, fmt.Errorf("invalid raw catalog extension for %s: %w", bundle, err)
+		}
+		return raw.Ext, raw.Data, nil
+	case *resourceapi.RawCatalog:
+		if raw == nil {
+			return "", nil, fmt.Errorf("nil raw catalog for %s", bundle)
+		}
+		if err := validateCatalogExt(raw.Ext); err != nil {
+			return "", nil, fmt.Errorf("invalid raw catalog extension for %s: %w", bundle, err)
+		}
+		return raw.Ext, raw.Data, nil
+	default:
+		payload, encodeErr := json.Marshal(catalog)
+		if encodeErr != nil {
+			return "", nil, fmt.Errorf("failed to marshal catalog: %w", encodeErr)
+		}
+		return ".json", payload, nil
+	}
+}
+
+func validateCatalogExt(ext string) error {
+	if ext == "" || ext == "." || !strings.HasPrefix(ext, ".") {
+		return fmt.Errorf("extension %q must start with a dot", ext)
+	}
+	if strings.ContainsAny(ext, `/\`+"\x00") || strings.Contains(ext, "..") {
+		return fmt.Errorf("extension %q contains unsafe characters", ext)
+	}
+	return nil
+}
+
+func writeFileAtomic(dir, targetPath string, payload []byte) error {
+	tmpFile, err := os.CreateTemp(dir, ".catalog-*.tmp")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary catalog file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	closed := false
+	committed := false
+	defer func() {
+		if !closed {
+			_ = tmpFile.Close()
+		}
+		if !committed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, writeErr := tmpFile.Write(payload); writeErr != nil {
+		return fmt.Errorf("failed to write catalog: %w", writeErr)
+	}
+	closed = true
+	if closeErr := tmpFile.Close(); closeErr != nil {
+		return fmt.Errorf("failed to close catalog: %w", closeErr)
+	}
+	if renameErr := os.Rename(tmpPath, targetPath); renameErr != nil {
+		return fmt.Errorf("failed to commit catalog: %w", renameErr)
+	}
+	committed = true
 	return nil
 }

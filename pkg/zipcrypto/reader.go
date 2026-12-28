@@ -38,11 +38,14 @@ func NewReader(fh zip.FileHeader, rc io.Reader, password []byte) (io.Reader, err
 
 func (r *zipCryptoReader) Read(p []byte) (int, error) {
 	n, readErr := r.rr.Read(p)
-	if readErr != nil {
-		return n, fmt.Errorf("failed to read file: %w", readErr)
-	}
-	for i := range p {
+	for i := range n {
 		p[i] = r.decrypt(p[i])
+	}
+	if readErr != nil {
+		if errors.Is(readErr, io.EOF) {
+			return n, io.EOF
+		}
+		return n, fmt.Errorf("failed to read file: %w", readErr)
 	}
 	return n, nil
 }

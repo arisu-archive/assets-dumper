@@ -7,11 +7,12 @@ import (
 )
 
 type options struct {
-	server     string
-	inputPath  string
-	outputPath string
-	key        string
-	keyStdin   bool
+	server      string
+	inputPath   string
+	outputPath  string
+	key         string
+	keyStdin    bool
+	catalogPath string
 }
 
 func (o *options) Validate() error {
@@ -25,6 +26,10 @@ func (o *options) Validate() error {
 
 	if o.server == "" || !resourceapi.GetServer(o.server).IsValid() {
 		return ErrInvalidServer
+	}
+
+	if o.catalogPath != "" && (o.key != "" || o.keyStdin) {
+		return ErrConflictingCatalogFlags
 	}
 
 	if o.key != "" && o.keyStdin {

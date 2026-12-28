@@ -83,6 +83,9 @@ func (c *Client) DownloadResource(ctx context.Context, filePath string) (io.Read
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to download resource: %w", err)
 	}
+	if statusErr := checkDownloadStatus(resp, filePath); statusErr != nil {
+		return nil, 0, statusErr
+	}
 	return resp.RawBody(), resp.RawResponse.ContentLength, nil
 }
 
@@ -97,10 +100,17 @@ func (c *Client) DownloadApplication(ctx context.Context) (io.ReadCloser, int64,
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to download application: %w", err)
 	}
+	if statusErr := checkDownloadStatus(resp, fullPath); statusErr != nil {
+		return nil, 0, statusErr
+	}
 	return resp.RawBody(), resp.RawResponse.ContentLength, nil
 }
 
 func (c *Client) ListResources(ctx context.Context, filter string) ([]resourceapi.Resource, error) {
+	if !doublestar.ValidatePattern(filter) {
+		return nil, fmt.Errorf("invalid filter pattern %q: %w", filter, doublestar.ErrBadPattern)
+	}
+
 	// First, fetch and parse all catalog files
 	resources, err := c.retriever.CollectAllResources(ctx)
 	if err != nil {
@@ -194,8 +204,11 @@ func (*Client) ComputeHash(fullPath string) (string, error) {
 
 func (c *Client) getCatalogURL(ctx context.Context, version string) (string, error) {
 	resp, err := c.client.R().SetContext(ctx).Get(fmt.Sprintf(GetAssetsVersionURL, version))
-	if err != nil || resp.IsError() {
+	if err != nil {
 		return "", fmt.Errorf("failed to send request to get assets version: %w", err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return "", fmt.Errorf("failed to get assets version: unexpected status %d", resp.StatusCode())
 	}
 
 	var result ServerInfoData
@@ -215,18 +228,24 @@ func (c *Client) getCatalogURL(ctx context.Context, version string) (string, err
 	// Get connection group based on result.DefaultConnectionGroup
 	for _, connectionGroup := range versionCheckResp.ConnectionGroups {
 		if connectionGroup.Name == result.DefaultConnectionGroup {
+			if len(connectionGroup.OverrideConnectionGroups) == 0 {
+				return "", errors.New("no override connection groups found")
+			}
 			latestVersionIndex := len(connectionGroup.OverrideConnectionGroups) - 1
 			return connectionGroup.OverrideConnectionGroups[latestVersionIndex].AddressablesCatalogURLRoot, nil
 		}
 	}
 
-	return "", fmt.Errorf("failed to get catalog root URL: %w", err)
+	return "", errors.New("failed to get catalog root URL: default connection group not found")
 }
 
 func (c *Client) versionCheck(ctx context.Context, assetsURL string) (*VersionCheckResponse, error) {
 	resp, err := c.client.R().SetContext(ctx).Get(assetsURL)
-	if err != nil || resp.IsError() {
-		return nil, fmt.Errorf("failed to perform version check: %v", resp.Body())
+	if err != nil {
+		return nil, fmt.Errorf("failed to perform version check: %w", err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return nil, fmt.Errorf("failed to perform version check: unexpected status %d", resp.StatusCode())
 	}
 
 	var result VersionCheckResponse
@@ -235,6 +254,20 @@ func (c *Client) versionCheck(ctx context.Context, assetsURL string) (*VersionCh
 		return nil, fmt.Errorf("failed to unmarshal response: %w", err)
 	}
 	return &result, nil
+}
+
+func checkDownloadStatus(resp *resty.Response, target string) error {
+	status := resp.StatusCode()
+	if status == http.StatusOK {
+		return nil
+	}
+	if resp.RawBody() != nil {
+		_ = resp.RawBody().Close()
+	}
+	if status == http.StatusNotFound || status == http.StatusForbidden {
+		return fmt.Errorf("failed to download %s (status %d): %w", target, status, shared.ErrResourceNotFound)
+	}
+	return fmt.Errorf("failed to download %s: unexpected HTTP status %d", target, status)
 }
 
 func (c *Client) getResourcePath(ctx context.Context) (string, error) {

@@ -2,10 +2,12 @@ package extractor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/arisu-archive/assets-dumper/pkg/decryption"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
@@ -25,10 +27,20 @@ func WithKey(key []byte) Option {
 	}
 }
 
+// WithCatalog enables catalog-driven streaming raw extraction using parsed TableCatalog archives.
+func WithCatalog(archives []resourceapi.Archive) Option {
+	return func(c *client) {
+		c.hasCatalog = true
+		c.catalog = cloneArchives(archives)
+	}
+}
+
 type client struct {
-	server    resourceapi.Server
-	decryptor decryption.Client
-	key       []byte
+	server     resourceapi.Server
+	decryptor  decryption.Client
+	key        []byte
+	hasCatalog bool
+	catalog    []resourceapi.Archive
 }
 
 func New(server resourceapi.Server, opts ...Option) Client {
@@ -47,14 +59,26 @@ func NewWithDecryptor(server resourceapi.Server, d decryption.Client, opts ...Op
 }
 
 func (c *client) Extract(ctx context.Context, inputPath, outputPath string) error {
-	// Determine the input path is a file or a directory
-	files, err := getFiles(inputPath)
+	if c.hasCatalog && len(c.key) > 0 {
+		return ErrConflictingCatalogAndKey
+	}
+	if c.hasCatalog {
+		return c.extractRawWithCatalog(ctx, inputPath, outputPath)
+	}
+	return c.extractLegacy(ctx, inputPath, outputPath)
+}
+
+func (c *client) extractLegacy(ctx context.Context, inputPath, outputPath string) error {
+	files, isDir, err := getFiles(inputPath)
 	if err != nil {
 		return fmt.Errorf("failed to get files: %w", err)
 	}
 
-	// Process each file based on exact basename or file extension
+	// Process each file based on exact basename or file extension.
 	for _, file := range files {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("extraction canceled: %w", ctxErr)
+		}
 		ext := c.getExtractor(file)
 		if ext == nil {
 			slog.WarnContext(
@@ -65,15 +89,26 @@ func (c *client) Extract(ctx context.Context, inputPath, outputPath string) erro
 			continue
 		}
 
-		// Extract the file to the output path
+		// Extract the file to the output path.
 		result, extractErr := ext(ctx, file)
 		if extractErr != nil {
+			if isDir && errors.Is(extractErr, ErrNestedPatchPack) {
+				slog.WarnContext(
+					ctx,
+					"skipping nested TablePatchPack; rerun with --catalog to extract rawdata",
+					"file", file,
+				)
+				continue
+			}
 			return fmt.Errorf("failed to extract file: %w", extractErr)
 		}
-		// Wrap the result with the decryption reader
+		// Wrap the result with the decryption reader.
 		saveErr := result.WithDecryptor(c.decryptor).Save(ctx, outputPath)
 		closeErr := result.Close()
 		if saveErr != nil {
+			if closeErr != nil {
+				return fmt.Errorf("failed to save file: %w (close: %w)", saveErr, closeErr)
+			}
 			return fmt.Errorf("failed to save file: %w", saveErr)
 		}
 		if closeErr != nil {
@@ -90,29 +125,27 @@ func (c *client) getExtractor(filePath string) Extractor {
 	if kind, ok := battleDBKindByPath(filePath); ok {
 		return battleExtractor(c.server, c.key, kind)
 	}
-	format := FileFormat(filepath.Ext(filePath))
+	format := FileFormat(strings.ToLower(filepath.Ext(filePath)))
 	if len(c.key) > 0 && format == fileFormatSqlite {
 		return sqliteExtractorWithKey(c.server, c.key)
 	}
 	return extractor(c.server, format)
 }
 
-func getFiles(inputPath string) ([]string, error) {
-	// Check if the input path is a file or a directory
+func getFiles(inputPath string) ([]string, bool, error) {
 	info, err := os.Stat(inputPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get stat of %s: %w", inputPath, err)
+		return nil, false, fmt.Errorf("failed to get stat of %s: %w", inputPath, err)
 	}
 
 	if info.IsDir() {
-		return getFilesFromDirectory(inputPath)
+		files, walkErr := getFilesFromDirectory(inputPath)
+		return files, true, walkErr
 	}
-	return []string{inputPath}, nil
+	return []string{inputPath}, false, nil
 }
 
 func getFilesFromDirectory(inputPath string) ([]string, error) {
-	// Recursively get all files in the directory
-	// Use walk to get all files
 	var files []string
 	err := filepath.Walk(inputPath, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
