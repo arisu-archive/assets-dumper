@@ -33,11 +33,7 @@ func openDatabase(ctx context.Context, dbPath string, key []byte, readOnly bool)
 		q.Set("mode", "ro")
 	}
 
-	dsn := (&url.URL{
-		Scheme:   "file",
-		Path:     absPath,
-		RawQuery: q.Encode(),
-	}).String()
+	dsn := sqliteFileURI(absPath, q)
 
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
@@ -55,6 +51,18 @@ func openDatabase(ctx context.Context, dbPath string, key []byte, readOnly bool)
 	}
 
 	return db, nil
+}
+
+func sqliteFileURI(absPath string, query url.Values) string {
+	uriPath := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	return (&url.URL{
+		Scheme:   "file",
+		Path:     uriPath,
+		RawQuery: query.Encode(),
+	}).String()
 }
 
 func listUserTables(ctx context.Context, db *sql.DB) ([]string, error) {

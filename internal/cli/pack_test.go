@@ -7,27 +7,26 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/mutecomm/go-sqlcipher/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	aronaexcel "github.com/arisu-archive/arona-flatbuffers/go/excel"
-	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
-	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
 
 	"github.com/arisu-archive/assets-dumper/internal/archive"
 	"github.com/arisu-archive/assets-dumper/internal/cli"
 	"github.com/arisu-archive/assets-dumper/internal/table"
 	"github.com/arisu-archive/assets-dumper/pkg/packer"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	_ "github.com/mutecomm/go-sqlcipher/v4"
+
+	aronaexcel "github.com/arisu-archive/arona-flatbuffers/go/excel"
+	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
+	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
 )
 
 func buildPackZipFixture(t *testing.T, zipPath string) {
@@ -89,12 +88,7 @@ func buildPackExcelDBFixture(t *testing.T, dbPath string, key []byte) {
 	blob1, err := row1.Marshal()
 	require.NoError(t, err)
 
-	q := url.Values{}
-	q.Set("_pragma_key", fmt.Sprintf("x'%x'", key))
-	q.Set("_pragma_cipher_page_size", "4096")
-	dsn := (&url.URL{Scheme: "file", Path: dbPath, RawQuery: q.Encode()}).String()
-
-	db, err := sql.Open("sqlite3", dsn)
+	db, err := sql.Open("sqlite3", cliTestSQLiteDSN(t, dbPath, key))
 	require.NoError(t, err)
 	defer func() {
 		require.NoError(t, db.Close())
@@ -106,9 +100,14 @@ func buildPackExcelDBFixture(t *testing.T, dbPath string, key []byte) {
 	require.NoError(t, err)
 }
 
-func extractBaseZipForPackTest(t *testing.T) (baseZip, extractedExcelDir string) {
+type packZipFixture struct {
+	baseZip           string
+	extractedExcelDir string
+}
+
+func extractBaseZipForPackTest(t *testing.T) packZipFixture {
 	t.Helper()
-	baseZip = filepath.Join(t.TempDir(), "Excel.zip")
+	baseZip := filepath.Join(t.TempDir(), "Excel.zip")
 	buildPackZipFixture(t, baseZip)
 
 	extractedDir := t.TempDir()
@@ -116,13 +115,17 @@ func extractBaseZipForPackTest(t *testing.T) (baseZip, extractedExcelDir string)
 	extractCmd := cli.NewRootCommand(cli.Config{Out: &stdout, Err: &stderr})
 	extractCmd.SetArgs([]string{"x", "-s", "jp", "-i", baseZip, "-o", extractedDir})
 	require.NoError(t, extractCmd.ExecuteContext(context.Background()))
-	return baseZip, filepath.Join(extractedDir, "Excel")
+	return packZipFixture{
+		baseZip:           baseZip,
+		extractedExcelDir: filepath.Join(extractedDir, "Excel"),
+	}
 }
 
 func TestPackCommandEncryptedZipRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	baseZip, inputDir := extractBaseZipForPackTest(t)
+	fix := extractBaseZipForPackTest(t)
+	baseZip, inputDir := fix.baseZip, fix.extractedExcelDir
 	workInput := filepath.Join(t.TempDir(), "edited")
 	require.NoError(t, os.MkdirAll(workInput, 0o755))
 
@@ -173,7 +176,8 @@ func TestPackCommandEncryptedZipRoundTrip(t *testing.T) {
 func TestPackCommandRejectsUnsafeNegativeFloatEdit(t *testing.T) {
 	t.Parallel()
 
-	baseZip, inputDir := extractBaseZipForPackTest(t)
+	fix := extractBaseZipForPackTest(t)
+	baseZip, inputDir := fix.baseZip, fix.extractedExcelDir
 	baseBytesBefore, err := os.ReadFile(baseZip)
 	require.NoError(t, err)
 
@@ -345,7 +349,7 @@ func TestPackCommandKeyStdinRespectsContextCancel(t *testing.T) {
 		_ = pr.Close()
 	})
 
-	secretPrefix := "cGFjay1zZWNyZXQta2V5LXByZWZpeA=="
+	secretPrefix := base64.StdEncoding.EncodeToString(testRandomKey(t))
 	_, err = pw.WriteString(secretPrefix)
 	require.NoError(t, err)
 

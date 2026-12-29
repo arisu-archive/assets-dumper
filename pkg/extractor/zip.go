@@ -7,18 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
-	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
-
 	"github.com/arisu-archive/assets-dumper/internal/archive"
 	"github.com/arisu-archive/assets-dumper/internal/atomicfile"
+	"github.com/arisu-archive/assets-dumper/internal/logging"
 	"github.com/arisu-archive/assets-dumper/internal/table"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
 )
 
 type plannedZipEntry struct {
@@ -83,7 +83,7 @@ func extractOpenZip(ctx context.Context, req zipExtractRequest) error {
 		return fmt.Errorf("invalid output folder %q: %w", folder, pathErr)
 	}
 
-	slog.DebugContext(ctx, "Deriving key from zip filename", "file", fileName)
+	logging.FromContext(ctx).DebugContext(ctx, "Deriving key from zip filename", "file", fileName)
 	password := fbsutils.CreateZipPassword(fileName)
 
 	opened, closers, err := preflightOpenZipEntries(fileName, password, planned)
@@ -264,11 +264,16 @@ func (s *zipExtractSession) prepareEntryReader(
 		return nil, false, fmt.Errorf("integrity failure reading %q: %w", name, err)
 	}
 	if errors.Is(err, table.ErrSchemaNotFound) {
-		slog.WarnContext(ctx, "flatdata schema not found, writing raw entry", "name", name)
+		logging.FromContext(ctx).WarnContext(ctx, "flatdata schema not found, writing raw entry", "name", name)
 		return vr, false, nil
 	}
 	if errors.Is(err, table.ErrFlatbufferUnmarshal) {
-		slog.WarnContext(ctx, "failed to unmarshal flatbuffer, skipping this file", "file", name, "error", err)
+		logging.FromContext(ctx).WarnContext(
+			ctx,
+			"failed to unmarshal flatbuffer, skipping this file",
+			"file", name,
+			"error", err,
+		)
 		return nil, true, nil
 	}
 	return nil, false, fmt.Errorf("decrypt %q: %w", name, err)

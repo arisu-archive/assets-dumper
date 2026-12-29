@@ -1,26 +1,41 @@
-# Mac OS X files
-.DS_Store
-
-# Binaries for programs and plugins
+# Build and coverage output
+/bin/
+/tmp/
+output/
 *.exe
 *.exe~
 *.dll
 *.so
 *.dylib
-
-# Test binary, build with `go test -c`
-*.test
-
-# Output of the go coverage tool, specifically when used with LiteIDE
 *.out
+coverage.html
+*.test
+*.prof
+*.pprof
+vendor/
 
-# Project-local glide cache, RE: https://github.com/Masterminds/glide/issues/736
-.glide/
+# Git merge backups
+*.orig
 
-# Dependency directories (remove the comment below to include it)
-# vendor/
+# Local secrets and hook overrides
+.env
+.env.*
+!.env.example
+.lefthook-local.yml
 
-# Temporary files
-tmp/
+# OS and editor state
+.DS_Store
+Thumbs.db
+.idea/*
+!.idea/codeStyles
+!.idea/runConfigurations
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/*.code-snippets
 
-output/
+# Go workspace files generated for local experiments
+go.work
+go.work.sum

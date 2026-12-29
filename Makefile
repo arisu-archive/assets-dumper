@@ -9,14 +9,13 @@ BINARY_NAME := asset-dumper
 
 .PHONY: prepare
 prepare:
-	mkdir -p ${TMP_DIR}/bin
-	go env -w CGO_ENABLED=1
+	mkdir -p "${TMP_DIR}/bin"
 
 ## help: print this help message
 .PHONY: help
 help:
 	@echo 'Usage:'
-	@sed -n 's/^##//p' ${MAKEFILE_LIST} | column -t -s ':' |  sed -e 's/^/ /'
+	@sed -n 's/^##//p' ${MAKEFILE_LIST} | column -t -s ':' | sed -e 's/^/ /'
 
 .PHONY: confirm
 confirm:
@@ -33,35 +32,33 @@ no-dirty:
 ## tidy: format code and tidy modfile
 .PHONY: tidy
 tidy:
-	go fmt ./...
-	go mod tidy -v
+	task fmt
+	task tidy
 
 ## audit: run quality control checks
 .PHONY: audit
 audit:
-	go mod verify
-	go vet ./...
-	@golangci-lint run ./...
-	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	task quality
+	task vulncheck
 
 # ==================================================================================== #
 # DEVELOPMENT
 # ==================================================================================== #
 
-## test: run unit tests
+## test: run unit tests with race detector and cross-package coverage
 .PHONY: test
 test:
-	go test -race -cover -coverpkg=./... -coverprofile="coverage.out" ./...
+	task test:cover
 
 ## build: build the application
 .PHONY: build
 build:
-	go build -o=${TMP_DIR}/bin/${BINARY_NAME} ${MAIN_PACKAGE_PATH}
+	task build:bin MAIN_PACKAGE_PATH="${MAIN_PACKAGE_PATH}" TMP_DIR="${TMP_DIR}" BINARY_NAME="${BINARY_NAME}"
 
 ## run: run the application
 .PHONY: run
 run: build
-	${TMP_DIR}/bin/${BINARY_NAME}
+	"${TMP_DIR}/bin/${BINARY_NAME}"
 
 # ==================================================================================== #
 # OPERATIONS
@@ -69,10 +66,10 @@ run: build
 
 ## push: push changes to the remote Git repository
 .PHONY: push
-push: tidy audit no-dirty
+push: audit no-dirty
 	git push
 
-## production/deploy: deploy the application to production
+## production/build: build the Linux amd64 application binary
 .PHONY: production/build
 production/build:
-	GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o=${TMP_DIR}/bin/linux_amd64/${BINARY_NAME} ${MAIN_PACKAGE_PATH}
+	task build:production MAIN_PACKAGE_PATH="${MAIN_PACKAGE_PATH}" TMP_DIR="${TMP_DIR}" BINARY_NAME="${BINARY_NAME}"

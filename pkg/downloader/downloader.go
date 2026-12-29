@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"log/slog"
 	"os"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/arisu-archive/assets-dumper/internal/atomicfile"
+	"github.com/arisu-archive/assets-dumper/internal/logging"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
 
@@ -213,7 +213,7 @@ func (d *Downloader) processResource(ctx context.Context, root *os.Root, res res
 	}
 
 	if d.skipCached && isCachedInRoot(root, res) {
-		slog.DebugContext(ctx, "resource cached, skipping", "path", res.Path)
+		logging.FromContext(ctx).DebugContext(ctx, "resource cached, skipping", "path", res.Path)
 		d.emitFile(FileEvent{Resource: res, Status: FileStatusSkipped, Bytes: res.Size})
 		return nil
 	}
@@ -240,7 +240,13 @@ func (d *Downloader) processResource(ctx context.Context, root *os.Root, res res
 		written, err := d.downloadAttempt(ctx, root, res)
 		lastBytes = written
 		if err == nil {
-			slog.DebugContext(ctx, "wrote resource", "path", res.Path, "bytes", written, "attempts", attempts)
+			logging.FromContext(ctx).DebugContext(
+				ctx,
+				"wrote resource",
+				"path", res.Path,
+				"bytes", written,
+				"attempts", attempts,
+			)
 			d.emitFile(FileEvent{
 				Resource: res,
 				Status:   FileStatusDownloaded,
@@ -254,7 +260,13 @@ func (d *Downloader) processResource(ctx context.Context, root *os.Root, res res
 		if !isRetryableError(ctx, err) || attempt-1 >= d.maxRetries {
 			break
 		}
-		slog.DebugContext(ctx, "retrying resource download", "path", res.Path, "attempt", attempt, "err", err)
+		logging.FromContext(ctx).DebugContext(
+			ctx,
+			"retrying resource download",
+			"path", res.Path,
+			"attempt", attempt,
+			"err", err,
+		)
 	}
 
 	d.emitFile(FileEvent{

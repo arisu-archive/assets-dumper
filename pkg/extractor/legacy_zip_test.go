@@ -6,6 +6,7 @@ import (
 	"compress/flate"
 	"context"
 	"hash/crc32"
+	"log"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,11 +15,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
-	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
-
 	"github.com/arisu-archive/assets-dumper/pkg/extractor"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
+	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
 )
 
 type rawZipEntrySpec struct {
@@ -119,11 +120,24 @@ func buildCustomZipFixture(t *testing.T, zipPath string, specs []rawZipEntrySpec
 	require.NoError(t, os.WriteFile(zipPath, buf.Bytes(), 0o600))
 }
 
+func setDefaultLogger(t *testing.T, logger *slog.Logger) {
+	t.Helper()
+	prevDefault := slog.Default()
+	prevLogWriter := log.Writer()
+	prevLogFlags := log.Flags()
+	prevLogPrefix := log.Prefix()
+	t.Cleanup(func() {
+		slog.SetDefault(prevDefault)
+		log.SetOutput(prevLogWriter)
+		log.SetFlags(prevLogFlags)
+		log.SetPrefix(prevLogPrefix)
+	})
+	slog.SetDefault(logger)
+}
+
 func TestLegacyZipValidControlAndNoKeyLogging(t *testing.T) {
 	var logBuf bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	setDefaultLogger(t, slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 
 	srcDir := t.TempDir()
 	outDir := t.TempDir()

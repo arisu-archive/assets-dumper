@@ -18,11 +18,11 @@ import (
 	"slices"
 	"strings"
 
-	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
-
 	"github.com/arisu-archive/assets-dumper/internal/atomicfile"
 	"github.com/arisu-archive/assets-dumper/internal/table"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
 )
 
 // InputTable represents a single edited ExcelDB JSON table supplied to Pack.

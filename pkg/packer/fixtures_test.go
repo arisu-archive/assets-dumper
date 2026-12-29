@@ -5,10 +5,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	flatbuffers "github.com/google/flatbuffers/go"
-
 	"github.com/arisu-archive/assets-dumper/internal/table"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	flatbuffers "github.com/google/flatbuffers/go"
 )
 
 func buildMissingSlotMinigameCard(t *testing.T) []byte {

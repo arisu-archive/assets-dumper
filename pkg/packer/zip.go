@@ -11,15 +11,16 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
-
-	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
 
 	"github.com/arisu-archive/assets-dumper/internal/archive"
 	"github.com/arisu-archive/assets-dumper/internal/atomicfile"
 	"github.com/arisu-archive/assets-dumper/internal/exceldb"
 	"github.com/arisu-archive/assets-dumper/internal/table"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
 )
 
 type zipEntryReplacement struct {
@@ -43,17 +44,47 @@ type zipPackContext struct {
 	outputPath   string
 	password     []byte
 	baseReader   *zip.Reader
+	baseCloser   *baseZipCloser
 	replacements map[string]zipEntryReplacement
 }
 
+type baseZipCloser struct {
+	reader *zip.ReadCloser
+	name   string
+	closed bool
+}
+
+func (b *baseZipCloser) Close() error {
+	if b.closed || b.reader == nil {
+		return nil
+	}
+	b.closed = true
+	if err := b.reader.Close(); err != nil {
+		return fmt.Errorf("close base zip %q: %w", b.name, err)
+	}
+	return nil
+}
+
+func formatExampleOutputPath(baseName string) string {
+	quotedBase := strconv.Quote(baseName)
+	safeBase := quotedBase[1 : len(quotedBase)-1]
+	return fmt.Sprintf(`"out%c%s"`, os.PathSeparator, safeBase)
+}
+
 func packZip(ctx context.Context, req Request) (Result, error) {
+	baseName := filepath.Base(req.BasePath)
 	baseZR, err := zip.OpenReader(req.BasePath)
 	if err != nil {
-		return Result{}, fmt.Errorf("open base zip %q: %w: %w", filepath.Base(req.BasePath), ErrZipIntegrity, err)
+		return Result{}, fmt.Errorf("open base zip %q: %w: %w", baseName, ErrZipIntegrity, err)
 	}
-	defer baseZR.Close()
+	baseCloser := &baseZipCloser{
+		reader: baseZR,
+		name:   baseName,
+	}
+	defer func() {
+		_ = baseCloser.Close()
+	}()
 
-	baseName := filepath.Base(req.BasePath)
 	if archive.IsNestedPatchPack(req.BasePath, &baseZR.Reader) {
 		return Result{}, fmt.Errorf(
 			"%w: nested TablePatchPack %q cannot be packed",
@@ -65,8 +96,8 @@ func packZip(ctx context.Context, req Request) (Result, error) {
 	if outName != baseName {
 		return Result{}, fmt.Errorf(
 			"%w: output filename %q must match base filename %q because ZipCrypto keys are derived from "+
-				"the archive basename (write to a different directory using the same filename, e.g. %q)",
-			ErrInvalidRequest, outName, baseName, filepath.Join("out", baseName),
+				"the archive basename (write to a different directory using the same filename, e.g. %s)",
+			ErrInvalidRequest, outName, baseName, formatExampleOutputPath(baseName),
 		)
 	}
 
@@ -92,6 +123,7 @@ func packZip(ctx context.Context, req Request) (Result, error) {
 		outputPath:   req.OutputPath,
 		password:     password,
 		baseReader:   &baseZR.Reader,
+		baseCloser:   baseCloser,
 		replacements: replacements,
 	}
 	digest, err := writeAndVerifyStagedZip(ctx, packCtx)
@@ -326,6 +358,10 @@ func writeAndVerifyStagedZip(ctx context.Context, packCtx zipPackContext) (fileD
 		return fileDigest{}, verifyErr
 	}
 
+	if closeErr := packCtx.baseCloser.Close(); closeErr != nil {
+		return fileDigest{}, closeErr
+	}
+
 	digest, err := hashFile(stagedPath)
 	if err != nil {
 		return fileDigest{}, err
@@ -362,7 +398,12 @@ func verifyStagedZip(ctx context.Context, packCtx zipPackContext, stagedPath str
 	if err != nil {
 		return fmt.Errorf("reopen staged zip: %w: %w", ErrZipIntegrity, err)
 	}
-	defer stagedZR.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = stagedZR.Close()
+		}
+	}()
 
 	if len(stagedZR.File) != len(packCtx.baseReader.File) {
 		return fmt.Errorf(
@@ -391,6 +432,10 @@ func verifyStagedZip(ctx context.Context, packCtx zipPackContext, stagedPath str
 		if _, vErr := readVerifiedZipEntry(gotFile, packCtx.password); vErr != nil {
 			return fmt.Errorf("verify unmodified entry %q: %w", gotFile.Name, vErr)
 		}
+	}
+	closed = true
+	if closeErr := stagedZR.Close(); closeErr != nil {
+		return fmt.Errorf("close staged zip: %w", closeErr)
 	}
 	return nil
 }

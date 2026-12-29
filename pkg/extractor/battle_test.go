@@ -18,12 +18,17 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
-	_ "github.com/mutecomm/go-sqlcipher/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/arisu-archive/assets-dumper/pkg/extractor"
+	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	_ "github.com/mutecomm/go-sqlcipher/v4"
 
 	aronabattle "github.com/arisu-archive/arona-dao/battle"
 	aronaflatdata "github.com/arisu-archive/arona-flatbuffers/go/flatdata"
@@ -32,9 +37,6 @@ import (
 	planabattle "github.com/arisu-archive/plana-dao/battle"
 	planaexcel "github.com/arisu-archive/plana-flatbuffers/go/excel"
 	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
-
-	"github.com/arisu-archive/assets-dumper/pkg/extractor"
-	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
 
 type sqlInsert struct {
@@ -107,6 +109,21 @@ func assertNoSecretLeak(t *testing.T, text string, key []byte) {
 	assert.NotContains(t, text, "_pragma_cipher_page_size")
 }
 
+func setTestTempDir(t *testing.T) string {
+	t.Helper()
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+	t.Setenv("TMP", tmpDir)
+	t.Setenv("TEMP", tmpDir)
+
+	wantInfo, err := os.Stat(tmpDir)
+	require.NoError(t, err)
+	gotInfo, err := os.Stat(os.TempDir())
+	require.NoError(t, err)
+	require.True(t, os.SameFile(wantInfo, gotInfo), "os.TempDir() = %q, want %q", os.TempDir(), tmpDir)
+	return tmpDir
+}
+
 func assertNoSpoolLeaks(t *testing.T, tmpRoot string) {
 	t.Helper()
 	entries, err := os.ReadDir(tmpRoot)
@@ -122,14 +139,21 @@ func assertNoSpoolLeaks(t *testing.T, tmpRoot string) {
 
 func createEncryptedDB(t *testing.T, spec dbFixtureSpec) {
 	t.Helper()
+	absPath, err := filepath.Abs(spec.path)
+	require.NoError(t, err)
+
 	q := url.Values{}
 	if len(spec.key) > 0 {
 		q.Set("_pragma_key", fmt.Sprintf("x'%x'", spec.key))
 		q.Set("_pragma_cipher_page_size", "4096")
 	}
+	uriPath := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
 	dsn := (&url.URL{
 		Scheme:   "file",
-		Path:     spec.path,
+		Path:     uriPath,
 		RawQuery: q.Encode(),
 	}).String()
 
@@ -263,12 +287,12 @@ func hashDirectoryFiles(t *testing.T, root string) map[string]string {
 	return hashes
 }
 
-func populateRegionBattleFixtures(t *testing.T, tc regionTestCase, key []byte) (dirA, dirB string) {
+func populateRegionBattleFixtures(t *testing.T, tc regionTestCase, key []byte) [2]string {
 	t.Helper()
 	dirs := [2]string{t.TempDir(), t.TempDir()}
 	populateLogicEffectFixtures(t, tc, key, dirs)
 	populateSkillFixtures(t, tc, key, dirs)
-	return dirs[0], dirs[1]
+	return dirs
 }
 
 func populateLogicEffectFixtures(t *testing.T, tc regionTestCase, key []byte, dirs [2]string) {
@@ -396,8 +420,7 @@ func assertExtractedBattleOutputs(t *testing.T, outDir string, key []byte) {
 }
 
 func TestBattleExtractionBothRegionsAndDeterminism(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 
 	regions := []regionTestCase{
 		{
@@ -419,7 +442,8 @@ func TestBattleExtractionBothRegionsAndDeterminism(t *testing.T) {
 	for _, tc := range regions {
 		t.Run(tc.name, func(t *testing.T) {
 			key := randomKey(t)
-			inA, inB := populateRegionBattleFixtures(t, tc, key)
+			dirs := populateRegionBattleFixtures(t, tc, key)
+			inA, inB := dirs[0], dirs[1]
 
 			rawA, err := os.ReadFile(filepath.Join(inA, "LogicEffectDataDBSchema.db"))
 			require.NoError(t, err)
@@ -445,8 +469,7 @@ func TestBattleExtractionBothRegionsAndDeterminism(t *testing.T) {
 }
 
 func TestBattleExtractionAuthAndMetadataFailures(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 	validKey := randomKey(t)
 	wrongKey := randomKey(t)
 
@@ -502,8 +525,7 @@ func TestBattleExtractionAuthAndMetadataFailures(t *testing.T) {
 }
 
 func TestBattleExtractionRowAndIdentityFailures(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 	validKey := randomKey(t)
 
 	t.Run("duplicate keys fail", func(t *testing.T) {
@@ -543,8 +565,7 @@ func TestBattleExtractionRowAndIdentityFailures(t *testing.T) {
 }
 
 func TestBattleExtractionInvalidRowStorageFailures(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 	validKey := randomKey(t)
 
 	cases := []struct {
@@ -597,8 +618,7 @@ func TestBattleExtractionInvalidRowStorageFailures(t *testing.T) {
 }
 
 func TestBattleExtractionDecodeAndSaveCleanupFailures(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 	validKey := randomKey(t)
 
 	validBlob := encodeJapanSkillVisual(t, "Vis_01")
@@ -743,14 +763,24 @@ func japanAdjacentEntries() []adjacentEntry {
 	}
 }
 
-func buildOverlapFixtures(t *testing.T, key []byte) (zipPath, dbPath string, rawAdjacent map[string][]byte) {
+type overlapFixture struct {
+	zipPath     string
+	dbPath      string
+	rawAdjacent map[string][]byte
+}
+
+func buildOverlapFixtures(t *testing.T, key []byte) overlapFixture {
 	t.Helper()
 	fixtureDir := t.TempDir()
-	zipPath = filepath.Join(fixtureDir, "Excel.zip")
-	dbPath = filepath.Join(fixtureDir, "ExcelDB.db")
-	rawAdjacent = buildOverlapZipFixture(t, zipPath)
+	zipPath := filepath.Join(fixtureDir, "Excel.zip")
+	dbPath := filepath.Join(fixtureDir, "ExcelDB.db")
+	rawAdjacent := buildOverlapZipFixture(t, zipPath)
 	buildOverlapDBFixture(t, dbPath, key)
-	return zipPath, dbPath, rawAdjacent
+	return overlapFixture{
+		zipPath:     zipPath,
+		dbPath:      dbPath,
+		rawAdjacent: rawAdjacent,
+	}
 }
 
 func buildOverlapZipFixture(t *testing.T, zipPath string) map[string][]byte {
@@ -900,7 +930,8 @@ func TestJapanSameNamedTableOverlapAndAdjacentEntries(t *testing.T) {
 	}
 
 	key := randomKey(t)
-	zipPath, dbPath, rawAdjacent := buildOverlapFixtures(t, key)
+	fix := buildOverlapFixtures(t, key)
+	zipPath, dbPath, rawAdjacent := fix.zipPath, fix.dbPath, fix.rawAdjacent
 
 	orders := []struct {
 		name  string
@@ -932,7 +963,7 @@ func TestBattleAndExcelDBUppercaseExtensionParity(t *testing.T) {
 		encodeSkill:  encodeJapanSkillLogic,
 		encodeVisual: encodeJapanSkillVisual,
 	}
-	srcDir, _ := populateRegionBattleFixtures(t, tc, key)
+	srcDir := populateRegionBattleFixtures(t, tc, key)[0]
 	buildOverlapDBFixture(t, filepath.Join(srcDir, "ExcelDB.db"), key)
 
 	dbStems := []string{
@@ -965,4 +996,116 @@ func TestBattleAndExcelDBUppercaseExtensionParity(t *testing.T) {
 			assert.Equal(t, lowerHashes, upperHashes)
 		})
 	}
+}
+
+type specialPathRegionCase struct {
+	name        string
+	server      resourceapi.Server
+	encodeLogic func(*testing.T, string, int32, int64) []byte
+}
+
+func TestBattleExtractionSpecialPathsReadOnlyAndCancel(t *testing.T) {
+	spoolTmp := setTestTempDir(t)
+
+	regions := []specialPathRegionCase{
+		{name: "japan", server: resourceapi.ServerJapan, encodeLogic: encodeJapanLogicEffect},
+		{name: "global", server: resourceapi.ServerGlobal, encodeLogic: encodeGlobalLogicEffect},
+	}
+
+	dirNames := []string{
+		"battle dir #1 %25 % 日本語",
+	}
+	if runtime.GOOS != "windows" {
+		dirNames = append(dirNames, `back\slash #1 %25 日本語`)
+	}
+
+	for _, region := range regions {
+		for _, dirName := range dirNames {
+			t.Run(region.name+"/"+dirName, func(t *testing.T) {
+				runBattleSpecialPathCase(t, region, dirName, spoolTmp)
+			})
+		}
+	}
+}
+
+func runBattleSpecialPathCase(t *testing.T, region specialPathRegionCase, dirName, spoolTmp string) {
+	t.Helper()
+
+	ctx := context.Background()
+	key := randomKey(t)
+	specialDir := filepath.Join(t.TempDir(), dirName)
+	require.NoError(t, os.MkdirAll(specialDir, 0o755))
+
+	dbPath := filepath.Join(specialDir, "LogicEffectDataDBSchema.db")
+	blob := region.encodeLogic(t, "Special_Group_01", 3, 77)
+	createEncryptedDB(t, dbFixtureSpec{
+		path: dbPath,
+		key:  key,
+		ddl:  []string{`CREATE TABLE "LogicEffect_PC" ("GroupId" TEXT, "Level" INTEGER, "Bytes" BLOB)`},
+		inserts: []sqlInsert{
+			{`INSERT INTO "LogicEffect_PC" VALUES (?, ?, ?)`, []any{"Special_Group_01", 3, blob}},
+		},
+	})
+
+	info, err := os.Stat(dbPath)
+	require.NoError(t, err)
+	assert.False(t, info.IsDir())
+	assert.Positive(t, info.Size())
+
+	origBytes, err := os.ReadFile(dbPath)
+	require.NoError(t, err)
+	dirEntries, err := os.ReadDir(specialDir)
+	require.NoError(t, err)
+	require.Len(t, dirEntries, 1)
+	assert.Equal(t, "LogicEffectDataDBSchema.db", dirEntries[0].Name())
+
+	require.NoError(t, os.Chmod(dbPath, 0o400))
+	t.Cleanup(func() {
+		_ = os.Chmod(dbPath, 0o600)
+	})
+
+	outDir := t.TempDir()
+	client := extractor.New(region.server, extractor.WithKey(key))
+	require.NoError(t, client.Extract(ctx, dbPath, outDir))
+
+	gotBytes, err := os.ReadFile(filepath.Join(outDir, "LogicEffectDataDBSchema", "LogicEffect_PC.json"))
+	require.NoError(t, err)
+	var doc logicEffectDoc
+	require.NoError(t, json.Unmarshal(gotBytes, &doc))
+	require.Len(t, doc.DataList, 1)
+	assert.Equal(t, "Special_Group_01", doc.DataList[0].GroupID)
+	assert.Equal(t, int32(3), doc.DataList[0].Level)
+	assert.InDelta(t, float64(77), doc.DataList[0].Data["LimitAmount"], 0)
+
+	afterBytes, err := os.ReadFile(dbPath)
+	require.NoError(t, err)
+	assert.Equal(t, origBytes, afterBytes)
+
+	assertBattleSpecialPathErrors(t, region.server, dbPath, key)
+	assertNoSpoolLeaks(t, spoolTmp)
+}
+
+func assertBattleSpecialPathErrors(t *testing.T, server resourceapi.Server, dbPath string, key []byte) {
+	t.Helper()
+	ctx := context.Background()
+
+	missingPath := filepath.Join(filepath.Dir(dbPath), "LevelSkillDataDBSchema.db")
+	err := extractor.New(server, extractor.WithKey(key)).Extract(ctx, missingPath, t.TempDir())
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, statErr := os.Stat(missingPath)
+	require.ErrorIs(t, statErr, os.ErrNotExist)
+
+	wrongKey := randomKey(t)
+	err = extractor.New(server, extractor.WithKey(wrongKey)).Extract(ctx, dbPath, t.TempDir())
+	require.ErrorIs(t, err, extractor.ErrBattleDBVerifyFailed)
+	assertNoSecretLeak(t, err.Error(), wrongKey)
+	assertNoSecretLeak(t, err.Error(), key)
+	assert.NotContains(t, err.Error(), "mode=ro")
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	err = extractor.New(server, extractor.WithKey(key)).Extract(canceledCtx, dbPath, t.TempDir())
+	require.ErrorIs(t, err, context.Canceled)
+	assertNoSecretLeak(t, err.Error(), key)
+	assert.NotContains(t, err.Error(), "mode=ro")
 }

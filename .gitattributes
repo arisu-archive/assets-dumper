@@ -1,20 +1,19 @@
-# Automatically normalize line endings for all text-based files
-# http://git-scm.com/docs/gitattributes#_end_of_line_conversion
+# Automatically normalize line endings for text-based files.
 * text=auto
 
-# For the following file types, normalize line endings to LF on checking and
-# prevent conversion to CRLF when they are checked out (this is required in
-# order to prevent newline related issues)
-.*      text eol=lf
-*.go    text eol=lf
-*.yml   text eol=lf
-*.html  text eol=lf
-*.css   text eol=lf
-*.js    text eol=lf
-*.json  text eol=lf
-LICENSE text eol=lf
+# Keep source, config, and script files on LF across Windows, macOS, and Linux.
+.*         text eol=lf
+*.go       text eol=lf
+*.mod      text eol=lf
+*.sum      text eol=lf
+*.sh       text eol=lf
+*.yml      text eol=lf
+*.yaml     text eol=lf
+*.json     text eol=lf
+*.md       text eol=lf
+Makefile   text eol=lf
+LICENSE    text eol=lf
 
-# Exclude `website` and `cookbook` from GitHub's language statistics
-# https://github.com/github/linguist#using-gitattributes
-cookbook/* linguist-documentation
-website/* linguist-documentation
+# Windows batch scripts require CRLF.
+*.bat      text eol=crlf
+*.cmd      text eol=crlf

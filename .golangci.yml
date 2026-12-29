@@ -1,4 +1,5 @@
 version: "2"
+
 linters:
   default: none
   enable:
@@ -15,6 +16,7 @@ linters:
     - errname
     - errorlint
     - exhaustive
+    - exptostd
     - fatcontext
     - forbidigo
     - funlen
@@ -28,16 +30,18 @@ linters:
     - gocyclo
     - godot
     - gomoddirectives
-    - gomodguard
+    - gomodguard_v2
     - goprintffuncname
     - gosec
     - govet
+    - iface
     - ineffassign
     - intrange
     - loggercheck
     - makezero
     - mirror
     - misspell
+    - modernize
     - musttag
     - nakedret
     - nestif
@@ -45,6 +49,7 @@ linters:
     - nilnil
     - noctx
     - nolintlint
+    - nonamedreturns
     - nosprintfhostport
     - perfsprint
     - prealloc
@@ -52,6 +57,7 @@ linters:
     - promlinter
     - protogetter
     - reassign
+    - recvcheck
     - revive
     - rowserrcheck
     - sloglint
@@ -67,6 +73,7 @@ linters:
     - unparam
     - unused
     - usestdlibvars
+    - usetesting
     - wastedassign
     - whitespace
     - wrapcheck
@@ -81,29 +88,6 @@ linters:
         - switch
         - mapliteral
       default-signifies-exhaustive: true
-    exhaustruct:
-      exclude:
-        - ^net/http.Client$
-        - ^net/http.Cookie$
-        - ^net/http.Request$
-        - ^net/http.Response$
-        - ^net/http.Server$
-        - ^net/http.Transport$
-        - ^net/url.URL$
-        - ^os/exec.Cmd$
-        - ^reflect.StructField$
-        - ^github.com/Shopify/sarama.Config$
-        - ^github.com/Shopify/sarama.ProducerMessage$
-        - ^github.com/mitchellh/mapstructure.DecoderConfig$
-        - ^github.com/prometheus/client_golang/.+Opts$
-        - ^github.com/spf13/cobra.Command$
-        - ^github.com/spf13/cobra.CompletionOptions$
-        - ^github.com/stretchr/testify/mock.Mock$
-        - ^github.com/testcontainers/testcontainers-go.+Request$
-        - ^github.com/testcontainers/testcontainers-go.FromDockerfile$
-        - ^golang.org/x/tools/go/analysis.Analyzer$
-        - ^google.golang.org/protobuf/.+Options$
-        - ^gopkg.in/yaml.v3.Node$
     funlen:
       lines: 100
       statements: 50
@@ -116,21 +100,20 @@ linters:
           paramsOnly: false
         underef:
           skipRecvDeref: false
-    gomodguard:
+    gomodguard_v2:
       blocked:
-        modules:
-          - github.com/golang/protobuf:
-              recommendations:
-                - google.golang.org/protobuf
-              reason: see https://developers.google.com/protocol-buffers/docs/reference/go/faq#modules
-          - github.com/satori/go.uuid:
-              recommendations:
-                - github.com/google/uuid
-              reason: satori's package is not maintained
-          - github.com/gofrs/uuid:
-              recommendations:
-                - github.com/gofrs/uuid/v5
-              reason: gofrs' package was not go module before v5
+        - module: github.com/golang/protobuf
+          recommendations:
+            - google.golang.org/protobuf
+          reason: see https://developers.google.com/protocol-buffers/docs/reference/go/faq#modules
+        - module: github.com/satori/go.uuid
+          recommendations:
+            - github.com/google/uuid
+          reason: satori's package is not maintained
+        - module: github.com/gofrs/uuid
+          recommendations:
+            - github.com/gofrs/uuid/v5
+          reason: gofrs' package was not a go module before v5
     govet:
       disable:
         - fieldalignment
@@ -138,24 +121,8 @@ linters:
       settings:
         shadow:
           strict: true
-    inamedparam:
-      skip-single-param: true
     misspell:
       locale: US
-    mnd:
-      ignored-functions:
-        - args.Error
-        - flag.Arg
-        - flag.Duration.*
-        - flag.Float.*
-        - flag.Int.*
-        - flag.Uint.*
-        - os.Chmod
-        - os.Mkdir.*
-        - os.OpenFile
-        - os.WriteFile
-        - prometheus.ExponentialBuckets.*
-        - prometheus.LinearBuckets
     nakedret:
       max-func-lines: 0
     nolintlint:
@@ -191,13 +158,6 @@ linters:
           disabled: true
         - name: flag-parameter
           disabled: true
-        - name: dot-imports
-          arguments:
-            - allowedPackages:
-                - github.com/onsi/ginkgo
-                - github.com/onsi/ginkgo/v2
-                - github.com/onsi/gomega
-          disabled: false
         - name: blank-imports
           arguments:
             - allowedPackages:
@@ -206,6 +166,7 @@ linters:
       packages:
         - github.com/jmoiron/sqlx
     sloglint:
+      no-global: all
       context: scope
   exclusions:
     generated: lax
@@ -234,8 +195,10 @@ linters:
       - third_party$
       - builtin$
       - examples$
+
 issues:
   max-same-issues: 50
+
 formatters:
   enable:
     - gci
@@ -247,16 +210,17 @@ formatters:
         - standard
         - prefix(syscall/js,unique,iter)
         - default
+        - blank
         - dot
         - alias
-        - prefix(github.com/arisu-archive)
-        - localmodule
+        - prefix(github.com/arisu-archive/assets-dumper)
     gofumpt:
-      module-path: github.com/arisu-archive/
-      extra-rules: true
+      module-path: github.com/arisu-archive/assets-dumper
+      extra:
+        group-params: true
     goimports:
       local-prefixes:
-        - github.com/arisu-archive/
+        - github.com/arisu-archive/assets-dumper
   exclusions:
     generated: lax
     paths:

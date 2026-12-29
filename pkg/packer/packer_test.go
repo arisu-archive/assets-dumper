@@ -18,20 +18,21 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/mutecomm/go-sqlcipher/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	aronaexcel "github.com/arisu-archive/arona-flatbuffers/go/excel"
-	aronaflatdata "github.com/arisu-archive/arona-flatbuffers/go/flatdata"
-	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
-	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
 
 	"github.com/arisu-archive/assets-dumper/internal/archive"
 	"github.com/arisu-archive/assets-dumper/internal/table"
 	"github.com/arisu-archive/assets-dumper/pkg/extractor"
 	"github.com/arisu-archive/assets-dumper/pkg/packer"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	_ "github.com/mutecomm/go-sqlcipher/v4"
+
+	aronaexcel "github.com/arisu-archive/arona-flatbuffers/go/excel"
+	aronaflatdata "github.com/arisu-archive/arona-flatbuffers/go/flatdata"
+	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
+	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
 )
 
 type zipEntrySpec struct {
@@ -191,6 +192,27 @@ func TestPackZipZeroModificationPreservesExactBytes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, baseBytes, gotNoChange)
 	assertNoLeftoverTempFiles(t, noChangeDir)
+
+	inPlaceDir := t.TempDir()
+	inPlaceNoChange := filepath.Join(inPlaceDir, "Excel.zip")
+	require.NoError(t, os.WriteFile(inPlaceNoChange, baseBytes, 0o600))
+	inPlaceRes, err := packer.Pack(ctx, packer.Request{
+		Server:     resourceapi.ServerJapan,
+		BasePath:   inPlaceNoChange,
+		InputPath:  filepath.Join(extractDir, "Excel"),
+		OutputPath: inPlaceNoChange,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, inPlaceRes.Modified)
+	assert.Equal(t, 7, inPlaceRes.Unchanged)
+	assert.Equal(t, res.Size, inPlaceRes.Size)
+	assert.Equal(t, res.CRC32, inPlaceRes.CRC32)
+	assert.Equal(t, res.MD5, inPlaceRes.MD5)
+
+	gotInPlaceNoChange, err := os.ReadFile(inPlaceNoChange)
+	require.NoError(t, err)
+	assert.Equal(t, baseBytes, gotInPlaceNoChange)
+	assertNoLeftoverTempFiles(t, inPlaceDir)
 }
 
 func TestPackZipSafeDifferentialEditAndInPlaceUpdate(t *testing.T) {
@@ -251,12 +273,54 @@ func TestPackZipSafeDifferentialEditAndInPlaceUpdate(t *testing.T) {
 		Server: resourceapi.ServerJapan, BasePath: inPlaceZip, InputPath: emojiPath, OutputPath: inPlaceZip,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"characterdialogemojiexceltable.bytes"}, res.Modified)
-	assertNoLeftoverTempFiles(t, filepath.Dir(inPlaceZip))
+	assertInPlaceZipModified(t, inPlaceZip, res, origRawEntries)
 
 	assertZipEntryMethod(t, baseZip, "gachaselectpickupgroupexceltable.bytes", zip.Store)
 	assertZipEntryMethod(t, modZip, "gachaselectpickupgroupexceltable.bytes", zip.Store)
 	assertZipEntryMethod(t, modZip, "characterdialogemojiexceltable.bytes", zip.Deflate)
+}
+
+func assertInPlaceZipModified(
+	t *testing.T,
+	inPlaceZip string,
+	res packer.Result,
+	origRawEntries map[string][]byte,
+) {
+	t.Helper()
+	assert.Equal(t, []string{"characterdialogemojiexceltable.bytes"}, res.Modified)
+	assert.Equal(t, 6, res.Unchanged)
+	assertNoLeftoverTempFiles(t, filepath.Dir(inPlaceZip))
+
+	inPlaceBytes, err := os.ReadFile(inPlaceZip)
+	require.NoError(t, err)
+	assert.Equal(t, int64(len(inPlaceBytes)), res.Size)
+	assert.Equal(t, crc32.ChecksumIEEE(inPlaceBytes), res.CRC32)
+	assert.Equal(t, fmt.Sprintf("%08x", crc32.ChecksumIEEE(inPlaceBytes)), res.CRC32Hex)
+	inPlaceMD5 := md5.Sum(inPlaceBytes)
+	assert.Equal(t, hex.EncodeToString(inPlaceMD5[:]), res.MD5)
+
+	inPlaceRawEntries := readAllRawZipEntries(t, inPlaceZip)
+	for name, wantRaw := range origRawEntries {
+		if name == "characterdialogemojiexceltable.bytes" {
+			assert.NotEqual(t, wantRaw, inPlaceRawEntries[name])
+			continue
+		}
+		assert.Equal(t, wantRaw, inPlaceRawEntries[name], "untouched in-place entry %s raw bytes must not change", name)
+	}
+
+	inPlaceReExtract := t.TempDir()
+	extClient := extractor.New(resourceapi.ServerJapan)
+	require.NoError(t, extClient.Extract(context.Background(), inPlaceZip, inPlaceReExtract))
+	gotInPlaceEmoji, err := os.ReadFile(filepath.Join(inPlaceReExtract, "Excel", "characterdialogemojiexceltable.json"))
+	require.NoError(t, err)
+	assert.Contains(t, string(gotInPlaceEmoji), `"emoji_jp_modded"`)
+
+	gotInPlaceRaw, err := os.ReadFile(filepath.Join(inPlaceReExtract, "Excel", "rawcipher.json"))
+	require.NoError(t, err)
+	assert.Equal(t, []byte{0xde, 0xad, 0xbe, 0xef, 0x99, 0x88}, gotInPlaceRaw)
+
+	assertZipEntryMethod(t, inPlaceZip, "gachaselectpickupgroupexceltable.bytes", zip.Store)
+	assertZipEntryMethod(t, inPlaceZip, "characterdialogemojiexceltable.bytes", zip.Deflate)
 }
 
 func TestPackZipPreservesStoreMethodOnModifiedEntry(t *testing.T) {
@@ -440,12 +504,19 @@ func randomKey(t *testing.T) []byte {
 
 func createEncryptedExcelDB(t *testing.T, spec encryptedDBSpec) {
 	t.Helper()
+	absPath, err := filepath.Abs(spec.path)
+	require.NoError(t, err)
+
 	q := url.Values{}
 	if len(spec.key) > 0 {
 		q.Set("_pragma_key", fmt.Sprintf("x'%x'", spec.key))
 		q.Set("_pragma_cipher_page_size", "4096")
 	}
-	dsn := (&url.URL{Scheme: "file", Path: spec.path, RawQuery: q.Encode()}).String()
+	uriPath := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: q.Encode()}).String()
 	db, err := sql.Open("sqlite3", dsn)
 	require.NoError(t, err)
 	defer func() {
@@ -548,6 +619,33 @@ func TestPackExcelDBEndToEndAndRoundTripRejection(t *testing.T) {
 	afterDBBytes, err := os.ReadFile(baseDB)
 	require.NoError(t, err)
 	assert.Equal(t, origDBBytes, afterDBBytes)
+
+	assertGlobalExcelDBInPlaceSpecialPath(t, key, origDBBytes, locFile)
+}
+
+func assertGlobalExcelDBInPlaceSpecialPath(t *testing.T, key, origDBBytes []byte, locFile string) {
+	t.Helper()
+	ctx := context.Background()
+	specialDir := filepath.Join(t.TempDir(), "global db #1 %25 % 日本語")
+	require.NoError(t, os.MkdirAll(specialDir, 0o755))
+	inPlaceDB := filepath.Join(specialDir, "ExcelDB.db")
+	require.NoError(t, os.WriteFile(inPlaceDB, origDBBytes, 0o600))
+
+	inPlaceRes, err := packer.Pack(ctx, packer.Request{
+		Server: resourceapi.ServerGlobal, BasePath: inPlaceDB,
+		InputPath: locFile, OutputPath: inPlaceDB, Key: key,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"AcademyLocationExcel"}, inPlaceRes.Modified)
+	assert.Equal(t, 1, inPlaceRes.Unchanged)
+	assertNoLeftoverTempFiles(t, specialDir)
+
+	inPlaceExtract := t.TempDir()
+	extClient := extractor.New(resourceapi.ServerGlobal, extractor.WithKey(key))
+	require.NoError(t, extClient.Extract(ctx, inPlaceDB, inPlaceExtract))
+	gotInPlaceLoc, err := os.ReadFile(filepath.Join(inPlaceExtract, "ExcelDB", "AcademyLocationExcel.json"))
+	require.NoError(t, err)
+	assert.Contains(t, string(gotInPlaceLoc), `"Prefabs/Global2Edited"`)
 }
 
 func TestPackGlobalZipAndRejectsBattleDB(t *testing.T) {
@@ -630,6 +728,7 @@ func TestPackZipRejectsOutputBasenameMismatchAndMixedCaseBytes(t *testing.T) {
 		require.ErrorIs(t, err, packer.ErrInvalidRequest)
 		assert.NotContains(t, err.Error(), baseZip, "error guidance must not suggest overwriting BasePath")
 		assert.Contains(t, err.Error(), filepath.Join("out", "Excel.zip"))
+		assert.NotContains(t, err.Error(), `out\\Excel.zip`)
 		_, statErr := os.Stat(outPath)
 		require.ErrorIs(t, statErr, os.ErrNotExist)
 		assertNoLeftoverTempFiles(t, tc.dir)
@@ -688,6 +787,8 @@ func TestPackZipFormatOnlyNumberEquivalenceAndCorruptUntouchedEntry(t *testing.T
 	// Corrupt an untouched encrypted entry in the base ZIP -> both no-op copy and editing another entry must fail.
 	corruptZip := filepath.Join(t.TempDir(), "Excel.zip")
 	buildCorruptUntouchedZip(t, corruptZip)
+	origCorruptBytes, err := os.ReadFile(corruptZip)
+	require.NoError(t, err)
 
 	noopOut := filepath.Join(t.TempDir(), "Excel.zip")
 	_, err = packer.Pack(ctx, packer.Request{
@@ -696,6 +797,7 @@ func TestPackZipFormatOnlyNumberEquivalenceAndCorruptUntouchedEntry(t *testing.T
 	require.ErrorIs(t, err, packer.ErrZipIntegrity)
 	_, statErr := os.Stat(noopOut)
 	require.ErrorIs(t, statErr, os.ErrNotExist)
+	assertNoLeftoverTempFiles(t, filepath.Dir(noopOut))
 
 	emojiInput := filepath.Join(extractDir, "Excel", "characterdialogemojiexceltable.json")
 	emojiJSON, err := os.ReadFile(emojiInput)
@@ -711,6 +813,37 @@ func TestPackZipFormatOnlyNumberEquivalenceAndCorruptUntouchedEntry(t *testing.T
 	require.ErrorIs(t, err, packer.ErrZipIntegrity)
 	_, statErr = os.Stat(modOut)
 	require.ErrorIs(t, statErr, os.ErrNotExist)
+	assertNoLeftoverTempFiles(t, filepath.Dir(modOut))
+
+	// Verification failure must leave an existing separate output and in-place base untouched and clean up temp files.
+	assertCorruptZipPreservesOutputs(t, corruptZip, editedEmoji, origCorruptBytes)
+}
+
+func assertCorruptZipPreservesOutputs(t *testing.T, corruptZip, editedEmoji string, origCorruptBytes []byte) {
+	t.Helper()
+	ctx := context.Background()
+
+	existingOutDir := t.TempDir()
+	existingOut := filepath.Join(existingOutDir, "Excel.zip")
+	sentinelBytes := []byte("pre-existing-output-must-not-change")
+	require.NoError(t, os.WriteFile(existingOut, sentinelBytes, 0o600))
+	_, err := packer.Pack(ctx, packer.Request{
+		Server: resourceapi.ServerJapan, BasePath: corruptZip, InputPath: editedEmoji, OutputPath: existingOut,
+	})
+	require.ErrorIs(t, err, packer.ErrZipIntegrity)
+	gotExisting, err := os.ReadFile(existingOut)
+	require.NoError(t, err)
+	assert.Equal(t, sentinelBytes, gotExisting)
+	assertNoLeftoverTempFiles(t, existingOutDir)
+
+	_, err = packer.Pack(ctx, packer.Request{
+		Server: resourceapi.ServerJapan, BasePath: corruptZip, InputPath: editedEmoji, OutputPath: corruptZip,
+	})
+	require.ErrorIs(t, err, packer.ErrZipIntegrity)
+	gotCorruptAfter, err := os.ReadFile(corruptZip)
+	require.NoError(t, err)
+	assert.Equal(t, origCorruptBytes, gotCorruptAfter)
+	assertNoLeftoverTempFiles(t, filepath.Dir(corruptZip))
 }
 
 func buildCorruptUntouchedZip(t *testing.T, zipPath string) {

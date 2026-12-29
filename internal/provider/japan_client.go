@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"unicode"
 
 	"github.com/arisu-archive/memorypack-go/v2"
 
+	"github.com/arisu-archive/assets-dumper/internal/logging"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
 
@@ -105,7 +105,7 @@ func (c *JapanClient) resolveCatalogURL(ctx context.Context, buildVersion string
 	if unmarshalErr := json.Unmarshal(body, &serverInfo); unmarshalErr != nil {
 		return "", fmt.Errorf("unmarshal japan server info: %w", unmarshalErr)
 	}
-	slog.DebugContext(ctx, "japan GameMainConfig", "serverInfoURL", serverInfo.ServerInfoDataURL)
+	logging.FromContext(ctx).DebugContext(ctx, "japan GameMainConfig", "serverInfoURL", serverInfo.ServerInfoDataURL)
 
 	vcBody, err := GetBytes(ctx, c.httpClient, serverInfo.ServerInfoDataURL, serverInfo.ServerInfoDataURL)
 	if err != nil {
@@ -189,7 +189,7 @@ func (r *JapanRelease) ListResources(ctx context.Context, filter string) ([]reso
 // DownloadResource opens a stream for resourcePath under this release's CDN root.
 func (r *JapanRelease) DownloadResource(ctx context.Context, resourcePath string) (io.ReadCloser, int64, error) {
 	fullURL := JoinResourceURL(r.resourceRoot, resourcePath)
-	slog.DebugContext(ctx, "japan DownloadResource", "url", fullURL)
+	logging.FromContext(ctx).DebugContext(ctx, "japan DownloadResource", "url", fullURL)
 	rc, size, err := GetStream(ctx, r.httpClient, fullURL, resourcePath)
 	if err != nil {
 		return nil, 0, fmt.Errorf("download japan resource %s: %w", resourcePath, err)
@@ -200,7 +200,7 @@ func (r *JapanRelease) DownloadResource(ctx context.Context, resourcePath string
 // DownloadApplication opens a stream for the client application package at this release's build version.
 func (r *JapanRelease) DownloadApplication(ctx context.Context) (io.ReadCloser, int64, error) {
 	fullURL := fmt.Sprintf(r.endpoints.APKTemplateURL, r.version)
-	slog.DebugContext(ctx, "japan DownloadApplication", "url", fullURL)
+	logging.FromContext(ctx).DebugContext(ctx, "japan DownloadApplication", "url", fullURL)
 	rc, size, err := GetStream(ctx, r.httpClient, fullURL, fullURL)
 	if err != nil {
 		return nil, 0, fmt.Errorf("download japan application: %w", err)
