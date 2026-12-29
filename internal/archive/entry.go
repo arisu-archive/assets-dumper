@@ -13,6 +13,7 @@ import (
 	"math"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -45,8 +46,8 @@ func (m *MultiCloser) Add(c io.Closer) {
 // Close closes all registered closers in LIFO order.
 func (m *MultiCloser) Close() error {
 	var errs []error
-	for i := len(m.closers) - 1; i >= 0; i-- {
-		if err := m.closers[i].Close(); err != nil {
+	for _, c := range slices.Backward(m.closers) {
+		if err := c.Close(); err != nil {
 			errs = append(errs, err)
 		}
 	}

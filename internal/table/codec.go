@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
+
+	"github.com/arisu-archive/assets-dumper/internal/logging"
+	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 
 	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
-
-	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
 
 type xorReader struct {
@@ -74,18 +74,27 @@ func UnmarshalSafe(t fbsutils.FlatData, wire []byte) (err error) {
 
 // MarshalSafe calls t.Marshal() while recovering any FlatBuffers panic into an
 // error wrapping ErrFlatbufferMarshal.
-func MarshalSafe(t fbsutils.FlatData) (out []byte, err error) {
+func MarshalSafe(t fbsutils.FlatData) ([]byte, error) {
+	var data []byte
+	if err := marshalSafeInto(t, &data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func marshalSafeInto(t fbsutils.FlatData, dst *[]byte) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
+			*dst = nil
 			err = fmt.Errorf("%w: panic in %s: %v", ErrFlatbufferMarshal, t.FlatDataName(), r)
-			out = nil
 		}
 	}()
 	data, mErr := t.Marshal()
 	if mErr != nil {
-		return nil, fmt.Errorf("%w: %w", ErrFlatbufferMarshal, mErr)
+		return fmt.Errorf("%w: %w", ErrFlatbufferMarshal, mErr)
 	}
-	return data, nil
+	*dst = data
+	return nil
 }
 
 // DecodeFlatDataToJSON decrypts and unmarshals an encrypted FlatData .bytes buffer
@@ -130,7 +139,12 @@ func decodeFlatDataWithSchema(
 ) ([]byte, error) {
 	wire := DecryptFlatDataBytes(schema, encrypted)
 	if err := UnmarshalSafe(schema, wire); err != nil {
-		slog.WarnContext(ctx, "failed to unmarshal flatbuffer", "name", schema.FlatDataName(), "error", err)
+		logging.FromContext(ctx).WarnContext(
+			ctx,
+			"failed to unmarshal flatbuffer",
+			"name", schema.FlatDataName(),
+			"error", err,
+		)
 		return nil, err
 	}
 	jsonData, err := json.MarshalIndent(schema, "", "  ")

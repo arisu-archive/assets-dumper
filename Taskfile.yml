@@ -1,0 +1,252 @@
+version: '3'
+
+# Tool versions are pinned here only; CI, Makefile, and hooks call these tasks
+# so local runs and CI stay aligned. Each tool runs via `go run ...@version`
+# with the Go toolchain declared in go.mod (override via
+# `task <target> GOLANGCI_LINT=golangci-lint`).
+vars:
+  GOLANGCI_LINT_VERSION: v2.16.0
+  LEFTHOOK_VERSION: v2.3.3
+  GOVULNCHECK_VERSION: v1.11.0
+  ACTIONLINT_VERSION: v1.7.12
+  GITLEAKS_VERSION: v8.30.1
+  EDITORCONFIG_CHECKER_VERSION: v3.11.3
+  PINACT_VERSION: v3.10.1
+  MAX_STAGED_FILE_BYTES: '1048576'
+
+  MAIN_PACKAGE_PATH: ./main.go
+  TMP_DIR: ./tmp
+  BINARY_NAME: asset-dumper
+
+  GOMODCACHE:
+    sh: go env GOMODCACHE
+  # `go run tool@version` asks the module proxy on every call. Looking in the
+  # module cache first lets installed tools run without network. Only for tools:
+  # `go get` and `go mod tidy` could miss new versions this way.
+  GO_RUN: 'GOPROXY="file://{{if eq OS "windows"}}/{{end}}{{toSlash .GOMODCACHE}}/cache/download,$(go env GOPROXY)" go run'
+  GOLANGCI_LINT: '{{.GO_RUN}} github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_LINT_VERSION}}'
+  LEFTHOOK: '{{.GO_RUN}} github.com/evilmartians/lefthook/v2@{{.LEFTHOOK_VERSION}}'
+  GOVULNCHECK: '{{.GO_RUN}} golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}}'
+  ACTIONLINT: '{{.GO_RUN}} github.com/rhysd/actionlint/cmd/actionlint@{{.ACTIONLINT_VERSION}}'
+  GITLEAKS: '{{.GO_RUN}} github.com/zricethezav/gitleaks/v8@{{.GITLEAKS_VERSION}}'
+  EDITORCONFIG_CHECKER: '{{.GO_RUN}} github.com/editorconfig-checker/editorconfig-checker/v3/cmd/editorconfig-checker@{{.EDITORCONFIG_CHECKER_VERSION}}'
+  PINACT: '{{.GO_RUN}} github.com/suzuki-shunsuke/pinact/v3/cmd/pinact@{{.PINACT_VERSION}}'
+
+env:
+  # Respect go.mod's toolchain directive so tools and module builds never drift.
+  GOTOOLCHAIN: auto
+  GOFLAGS: -mod=readonly
+
+tasks:
+  doctor:
+    desc: Print active Go and pinned repository tool versions
+    cmds:
+      - go version
+      - task --version
+      - '{{.GOLANGCI_LINT}} --version'
+      - '{{.LEFTHOOK}} version'
+      - '{{.ACTIONLINT}} -version'
+      - '{{.EDITORCONFIG_CHECKER}} -version'
+      - '{{.PINACT}} version'
+
+  build:
+    desc: Compile every package with CGO enabled for SQLCipher
+    cmds:
+      - CGO_ENABLED=1 go build ./...
+
+  build:bin:
+    desc: Build the CLI binary with CGO enabled for SQLCipher
+    cmds:
+      - CGO_ENABLED=1 go build -o "{{.TMP_DIR}}/bin/{{.BINARY_NAME}}" "{{.MAIN_PACKAGE_PATH}}"
+
+  build:production:
+    desc: Build the Linux amd64 production binary with CGO enabled for SQLCipher
+    cmds:
+      - CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "{{.TMP_DIR}}/bin/linux_amd64/{{.BINARY_NAME}}" "{{.MAIN_PACKAGE_PATH}}"
+
+  tidy:
+    desc: Reconcile go.mod and go.sum with the imports in the tree
+    cmds:
+      - go mod tidy
+
+  fmt:
+    desc: Apply the repository formatting rules (gci + gofumpt)
+    cmds:
+      - '{{.GOLANGCI_LINT}} fmt'
+
+  fmt:check:
+    desc: Fail if any Go source file is not formatted
+    cmds:
+      - '{{.GOLANGCI_LINT}} fmt --diff {{.CLI_ARGS}}'
+
+  lint:config:
+    desc: Verify the golangci-lint configuration
+    cmds:
+      - '{{.GOLANGCI_LINT}} config verify'
+
+  lint:
+    desc: Verify linter configuration and run linters for default and integration builds
+    cmds:
+      - task: lint:config
+      # Another run (worktree, hook) holds a lock for the whole machine: wait for it.
+      - 'CGO_ENABLED=1 {{.GOLANGCI_LINT}} run --allow-serial-runners ./...'
+      - 'CGO_ENABLED=1 {{.GOLANGCI_LINT}} run --allow-serial-runners --build-tags=integration ./...'
+
+  vet:
+    desc: Run go vet across default and integration builds
+    cmds:
+      - CGO_ENABLED=1 go vet ./...
+      - CGO_ENABLED=1 go vet -tags=integration ./...
+
+  vet:cross:
+    desc: Run go vet for cross-platform builds (Windows)
+    cmds:
+      - GOOS=windows CGO_ENABLED=0 go vet ./...
+
+  test:
+    desc: Run unit tests with CGO enabled
+    cmds:
+      - CGO_ENABLED=1 go test -count=1 ./...
+
+  test:race:
+    desc: Run unit tests with CGO, the Go race detector, and shuffled test order
+    cmds:
+      - CGO_ENABLED=1 go test -race -shuffle=on -count=1 ./...
+
+  test:integration:
+    desc: Run tests with integration build tags under CGO and the race detector
+    cmds:
+      - CGO_ENABLED=1 go test -race -shuffle=on -count=1 -tags=integration -timeout=15m ./...
+
+  test:cover:
+    desc: Run tests with a cross-package coverage profile and function summary
+    cmds:
+      - CGO_ENABLED=1 go test -race -shuffle=on -count=1 -cover -coverpkg=./... -coverprofile=coverage.out ./...
+      - go tool cover -func=coverage.out
+
+  mod:check:
+    desc: Verify module metadata without changing it
+    cmds:
+      - go mod verify
+      - go mod tidy -diff
+
+  hooks:install:
+    desc: Install Git hooks managed by Lefthook
+    cmds:
+      - '{{.LEFTHOOK}} install'
+
+  hooks:run:
+    desc: Run the pinned Lefthook binary with the given arguments
+    cmds:
+      - '{{.LEFTHOOK}} {{.CLI_ARGS}}'
+
+  hooks:check:
+    desc: Validate the Lefthook configuration
+    cmds:
+      - '{{.LEFTHOOK}} validate'
+
+  editorconfig:check:
+    desc: Verify repository files match .editorconfig rules
+    cmds:
+      - '{{.EDITORCONFIG_CHECKER}} {{.CLI_ARGS}}'
+
+  actions:lint:
+    desc: Lint GitHub Actions workflow files with actionlint
+    cmds:
+      - '{{.ACTIONLINT}} {{.CLI_ARGS}}'
+
+  actions:pin:
+    desc: Pin GitHub Actions workflow references to full commit SHAs
+    cmds:
+      - '{{.PINACT}} run {{.CLI_ARGS}}'
+
+  actions:pin:check:
+    desc: Verify all GitHub Actions workflow references are pinned to matching commit SHAs
+    cmds:
+      - '{{.PINACT}} run --check --verify {{.CLI_ARGS}}'
+
+  secrets:check:
+    desc: Scan repository files for leaked secrets with gitleaks
+    cmds:
+      - '{{.GITLEAKS}} dir --no-banner .'
+
+  secrets:staged:
+    desc: Scan staged Git changes for leaked secrets with gitleaks
+    cmds:
+      - '{{.GITLEAKS}} git --staged --no-banner .'
+
+  files:size:check:
+    desc: Reject staged files larger than MAX_STAGED_FILE_BYTES (default 1 MiB)
+    cmds:
+      - |
+        set -o pipefail
+        max_bytes='{{.MAX_STAGED_FILE_BYTES}}'
+        git diff --cached --raw --no-abbrev --no-renames --diff-filter=ACMT -z | {
+          failed=0
+          while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+            IFS=' ' read -r _old_mode new_mode _old_sha new_sha _status <<< "$meta"
+            [ "$new_mode" = "160000" ] && continue
+            size="$(git cat-file -s "$new_sha")" || exit 1
+            if [ "$size" -gt "$max_bytes" ]; then
+              echo "ERROR: Staged file exceeds ${max_bytes} bytes: $path (${size} bytes)" >&2
+              failed=1
+            fi
+          done
+          exit "$failed"
+        }
+
+  commit-msg:
+    desc: Validate one Conventional Commits message file
+    cmds:
+      - |
+        set -- {{.CLI_ARGS}}
+        if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+          echo "ERROR: Expected exactly one existing commit message file path." >&2
+          exit 1
+        fi
+        first_line=""
+        IFS= read -r first_line < "$1" || true
+        cr="$(printf '\r')"
+        first_line="${first_line%"$cr"}"
+        case "$first_line" in
+          'Merge '*|'Revert "'*)
+            exit 0
+            ;;
+        esac
+        pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9._/-]+\))?(!)?: .+'
+        if [[ ! "$first_line" =~ $pattern ]]; then
+          echo "ERROR: Commit message must follow Conventional Commits (for example, 'feat: add package')." >&2
+          echo "Got: $first_line" >&2
+          exit 1
+        fi
+
+  vulncheck:
+    desc: Run govulncheck against reachable packages
+    cmds:
+      - 'CGO_ENABLED=1 {{.GOVULNCHECK}} -test ./...'
+
+  quality:
+    desc: Run all non-test verification checks
+    cmds:
+      - task: build
+      - task: vet
+      - task: vet:cross
+      - task: fmt:check
+      - task: lint
+      - task: mod:check
+      - task: hooks:check
+      - task: editorconfig:check
+      - task: actions:lint
+      - task: actions:pin:check
+      - task: secrets:check
+
+  ci:
+    desc: Run the foundation verification suite
+    cmds:
+      - task: quality
+      - task: test:race
+
+  check:
+    desc: Alias for the foundation verification suite
+    cmds:
+      - task: ci

@@ -225,10 +225,7 @@ func (t *progressTracker) onProgress(ev downloader.ProgressEvent) {
 			state.bar.Abort(true)
 			return
 		}
-		finalTotal := max(ev.Written, ev.Total)
-		if finalTotal < 0 {
-			finalTotal = 0
-		}
+		finalTotal := max(ev.Written, ev.Total, 0)
 		state.bar.SetCurrent(ev.Written)
 		state.bar.SetTotal(finalTotal, true)
 		return

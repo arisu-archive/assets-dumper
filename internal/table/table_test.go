@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"testing"
@@ -12,14 +13,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/arisu-archive/assets-dumper/internal/table"
+	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
 	globalexcel "github.com/arisu-archive/arona-flatbuffers/go/excel"
 	globalflatdata "github.com/arisu-archive/arona-flatbuffers/go/flatdata"
 	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
 	japanexcel "github.com/arisu-archive/plana-flatbuffers/go/excel"
 	japanflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
-
-	"github.com/arisu-archive/assets-dumper/internal/table"
-	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
 
 func TestLookupFlatDataAndExcel(t *testing.T) {
@@ -377,5 +378,69 @@ func TestExcelRowCodecAndRoundTripGlobalAndJapan(t *testing.T) {
 		glEnc := table.EncryptFlatDataBytes(glTable, glWire)
 		err = table.VerifyFlatDataRoundTrip(resourceapi.ServerGlobal, "constcommonexceltable.bytes", glEnc)
 		require.NoError(t, err)
+	})
+}
+
+type stubMarshalFlatData struct {
+	fbsutils.FlatBuffer
+	name      string
+	out       []byte
+	err       error
+	panicWith any
+}
+
+func (s *stubMarshalFlatData) FlatDataName() string {
+	return s.name
+}
+
+func (s *stubMarshalFlatData) Marshal() ([]byte, error) {
+	if s.panicWith != nil {
+		panic(s.panicWith)
+	}
+	return s.out, s.err
+}
+
+func (*stubMarshalFlatData) Unmarshal([]byte) error {
+	return nil
+}
+
+func TestMarshalSafeSuccessErrorAndPanic(t *testing.T) {
+	t.Parallel()
+
+	t.Run("success returns marshaled bytes", func(t *testing.T) {
+		t.Parallel()
+		want := []byte{0xde, 0xad, 0xbe, 0xef}
+		got, err := table.MarshalSafe(&stubMarshalFlatData{
+			name: "StubSuccess",
+			out:  want,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("ordinary marshal error returns nil bytes and wrapped sentinel", func(t *testing.T) {
+		t.Parallel()
+		cause := errors.New("encode failed")
+		got, err := table.MarshalSafe(&stubMarshalFlatData{
+			name: "StubError",
+			out:  []byte("partial-must-not-leak"),
+			err:  cause,
+		})
+		require.ErrorIs(t, err, table.ErrFlatbufferMarshal)
+		require.ErrorIs(t, err, cause)
+		assert.Nil(t, got)
+	})
+
+	t.Run("marshal panic returns nil bytes and wrapped sentinel", func(t *testing.T) {
+		t.Parallel()
+		got, err := table.MarshalSafe(&stubMarshalFlatData{
+			name:      "StubPanic",
+			out:       []byte("partial-must-not-leak"),
+			panicWith: "bounds overflow",
+		})
+		require.ErrorIs(t, err, table.ErrFlatbufferMarshal)
+		assert.Contains(t, err.Error(), "StubPanic")
+		assert.Contains(t, err.Error(), "bounds overflow")
+		assert.Nil(t, got)
 	})
 }

@@ -5,13 +5,13 @@ import (
 	"path"
 	"strings"
 
+	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
 	globalexcel "github.com/arisu-archive/arona-flatbuffers/go/excel"
 	globalflatdata "github.com/arisu-archive/arona-flatbuffers/go/flatdata"
 	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
 	japanexcel "github.com/arisu-archive/plana-flatbuffers/go/excel"
 	japanflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
-
-	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
 
 // FlatDataLookupKey normalizes an archive entry name (for example "ConstCommonExcelTable.bytes")

@@ -18,20 +18,21 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/mutecomm/go-sqlcipher/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	aronaexcel "github.com/arisu-archive/arona-flatbuffers/go/excel"
-	aronaflatdata "github.com/arisu-archive/arona-flatbuffers/go/flatdata"
-	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
-	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
 
 	"github.com/arisu-archive/assets-dumper/internal/archive"
 	"github.com/arisu-archive/assets-dumper/internal/table"
 	"github.com/arisu-archive/assets-dumper/pkg/extractor"
 	"github.com/arisu-archive/assets-dumper/pkg/packer"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	_ "github.com/mutecomm/go-sqlcipher/v4"
+
+	aronaexcel "github.com/arisu-archive/arona-flatbuffers/go/excel"
+	aronaflatdata "github.com/arisu-archive/arona-flatbuffers/go/flatdata"
+	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
+	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
 )
 
 type zipEntrySpec struct {

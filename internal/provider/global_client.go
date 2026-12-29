@@ -5,16 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/arisu-archive/memorypack-go/v2"
 	"github.com/google/uuid"
 
-	"github.com/arisu-archive/memorypack-go/v2"
-
+	"github.com/arisu-archive/assets-dumper/internal/logging"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
 
@@ -147,7 +146,7 @@ func (c *GlobalClient) versionCheck(
 	if err != nil {
 		return nil, fmt.Errorf("global version-check: %w", err)
 	}
-	slog.DebugContext(ctx, "global versionCheck", "bytes", len(body))
+	logging.FromContext(ctx).DebugContext(ctx, "global versionCheck", "bytes", len(body))
 
 	var result GlobalVersionCheckResponse
 	if unmarshalErr := json.Unmarshal(body, &result); unmarshalErr != nil {
@@ -192,7 +191,7 @@ func (r *GlobalRelease) ListResources(ctx context.Context, filter string) ([]res
 // DownloadResource opens a stream for resourcePath under this release's resource URI.
 func (r *GlobalRelease) DownloadResource(ctx context.Context, resourcePath string) (io.ReadCloser, int64, error) {
 	fullURL := JoinResourceURL(r.resourceURI, resourcePath)
-	slog.DebugContext(ctx, "global DownloadResource", "url", fullURL)
+	logging.FromContext(ctx).DebugContext(ctx, "global DownloadResource", "url", fullURL)
 	rc, size, err := GetStream(ctx, r.httpClient, fullURL, resourcePath)
 	if err != nil {
 		return nil, 0, fmt.Errorf("download global resource %s: %w", resourcePath, err)
@@ -203,7 +202,7 @@ func (r *GlobalRelease) DownloadResource(ctx context.Context, resourcePath strin
 // DownloadApplication opens a stream for the client application package at this release's build version.
 func (r *GlobalRelease) DownloadApplication(ctx context.Context) (io.ReadCloser, int64, error) {
 	fullURL := fmt.Sprintf(r.endpoints.APKTemplateURL, r.version)
-	slog.DebugContext(ctx, "global DownloadApplication", "url", fullURL)
+	logging.FromContext(ctx).DebugContext(ctx, "global DownloadApplication", "url", fullURL)
 	rc, size, err := GetStream(ctx, r.httpClient, fullURL, fullURL)
 	if err != nil {
 		return nil, 0, fmt.Errorf("download global application: %w", err)
@@ -376,7 +375,12 @@ func (d *GlobalDelta) ListResources(ctx context.Context, filter string) ([]resou
 // DownloadResource opens a stream for resourcePath under this delta's base URI.
 func (d *GlobalDelta) DownloadResource(ctx context.Context, resourcePath string) (io.ReadCloser, int64, error) {
 	fullURL := JoinResourceURL(d.baseURI, resourcePath)
-	slog.DebugContext(ctx, "global Delta.DownloadResource", "fromPatch", d.fromPatch, "url", fullURL)
+	logging.FromContext(ctx).DebugContext(
+		ctx,
+		"global Delta.DownloadResource",
+		"fromPatch", d.fromPatch,
+		"url", fullURL,
+	)
 	rc, size, err := GetStream(ctx, d.httpClient, fullURL, resourcePath)
 	if err != nil {
 		return nil, 0, fmt.Errorf("download global delta resource %s: %w", resourcePath, err)
@@ -389,7 +393,7 @@ func fetchGlobalManifest(ctx context.Context, hc *http.Client, manifestURL strin
 	if err != nil {
 		return nil, fmt.Errorf("fetch global manifest: %w", err)
 	}
-	slog.DebugContext(ctx, "global manifest", "bytes", len(body))
+	logging.FromContext(ctx).DebugContext(ctx, "global manifest", "bytes", len(body))
 
 	var result GlobalResourceData
 	if unmarshalErr := json.Unmarshal(body, &result); unmarshalErr != nil {

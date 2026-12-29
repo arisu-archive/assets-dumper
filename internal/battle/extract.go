@@ -15,10 +15,10 @@ import (
 	"reflect"
 	"strings"
 
-	_ "github.com/mutecomm/go-sqlcipher/v4" // sqlite3 driver with sqlcipher support.
-
 	"github.com/arisu-archive/assets-dumper/internal/atomicfile"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	_ "github.com/mutecomm/go-sqlcipher/v4" // sqlite3 driver with sqlcipher support.
 )
 
 type dbKind int

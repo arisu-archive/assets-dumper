@@ -1,5 +1,10 @@
 {
+  "go.lintTool": "golangci-lint-v2",
+  "go.lintFlags": [
+    "--fix"
+  ],
   "gopls": {
-    "formatting.local": "github.com/arisu-archive/*"
+    "formatting.local": "github.com/arisu-archive/assets-dumper",
+    "formatting.gofumpt": true
   }
 }

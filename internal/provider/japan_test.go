@@ -14,11 +14,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/arisu-archive/memorypack-go/v2"
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/arisu-archive/memorypack-go/v2"
 
 	"github.com/arisu-archive/assets-dumper/internal/provider"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"

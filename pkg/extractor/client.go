@@ -5,13 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/arisu-archive/assets-dumper/internal/battle"
 	"github.com/arisu-archive/assets-dumper/internal/exceldb"
+	"github.com/arisu-archive/assets-dumper/internal/logging"
 	"github.com/arisu-archive/assets-dumper/internal/rawdata"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
@@ -115,7 +115,7 @@ func (c *client) extractFile(ctx context.Context, file, outputPath string, isDir
 		err := extractZip(ctx, c.server, file, outputPath)
 		if err != nil {
 			if isDir && errors.Is(err, ErrNestedPatchPack) {
-				slog.WarnContext(
+				logging.FromContext(ctx).WarnContext(
 					ctx,
 					"skipping nested TablePatchPack; rerun with --catalog to extract rawdata",
 					"file", file,
@@ -137,7 +137,7 @@ func (c *client) extractFile(ctx context.Context, file, outputPath string, isDir
 		}
 		return nil
 	default:
-		slog.WarnContext(ctx, "unsupported file format; skipping file", "file", file)
+		logging.FromContext(ctx).WarnContext(ctx, "unsupported file format; skipping file", "file", file)
 		return nil
 	}
 }

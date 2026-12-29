@@ -8,9 +8,9 @@ import (
 	"reflect"
 	"strings"
 
-	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
-
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
 )
 
 const (

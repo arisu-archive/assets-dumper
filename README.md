@@ -16,7 +16,8 @@
   <a href="#cli-reference">CLI Reference</a> ·
   <a href="#modder-round-trip-pack">Packing &amp; Modding</a> ·
   <a href="#go-sdk">Go SDK</a> ·
-  <a href="#architecture">Architecture</a>
+  <a href="#architecture">Architecture</a> ·
+  <a href="#development--testing">Development</a>
 </p>
 
 </div>
@@ -38,12 +39,13 @@
 
 ### Prerequisites
 
-- **Go >= 1.25** (with CGO enabled for `go-sqlcipher`)
-- Read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories
+- **Go >= 1.25** with a working C compiler (`CGO_ENABLED=1` is required for `go-sqlcipher/v4`; `go.mod` pins `toolchain go1.27.5` for local and CI tools)
+- **[Task](https://taskfile.dev/)** (optional for `go build`; required for `task` and `make` development commands)
+- Configure `GOPRIVATE` for `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao`
 
 ### Build from Source
 
-Configure `GOPRIVATE` for the two private DAO modules before building or running:
+Configure `GOPRIVATE` for the two DAO modules before building or running:
 
 ```bash
 export GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
@@ -56,13 +58,16 @@ go mod download \
   github.com/arisu-archive/plana-dao \
   github.com/arisu-archive/arona-dao
 
-go build -o assets-dumper .
+CGO_ENABLED=1 go build -o assets-dumper .
 ```
 
 ### First Commands
 
 ```bash
-# Check latest build and patch version (stdout is strictly "<version>-<patch>")
+# Check the CLI version (separate from the game version subcommand)
+./assets-dumper --version
+
+# Check latest game build and patch version (stdout is strictly "<version>-<patch>")
 ./assets-dumper version --server global
 
 # List matching assets as JSON without downloading
@@ -360,7 +365,7 @@ func syncGlobalDelta(ctx context.Context, rel resourceapi.Release, installedPatc
 
 ## Architecture
 
-Dependencies flow strictly downward from the CLI and public SDK into focused `internal/` packages:
+Dependencies flow strictly downward from the CLI and public SDK into focused `internal/` packages (see [`ARCHITECTURE.md`](ARCHITECTURE.md) for package boundaries, logging, and CI details):
 
 ```text
 CLI (main.go -> internal/cli)             Go SDK (pkg/*)
@@ -370,6 +375,7 @@ CLI (main.go -> internal/cli)             Go SDK (pkg/*)
                                                  │
                                                  ▼
 internal/:
+  logging     ──► Context-carried per-invocation *slog.Logger (no global slog mutation)
   provider    ──► Stateless Global & Japan clients, immutable Releases, Global DeltaSource
   atomicfile  ──► Single os.Root-confined atomic temp-file writer & collision tracker
   archive     ──► Bidirectional ZipCrypto reader/writer + streaming Size/CRC32 verification
@@ -383,17 +389,42 @@ internal/:
 
 ## Development & Testing
 
+Install [Go](https://go.dev/) and [Task](https://taskfile.dev/). All other repository tools (`golangci-lint`, `lefthook`, `govulncheck`, `actionlint`, `gitleaks`, `editorconfig-checker`, `pinact`) are pinned once in `Taskfile.yml` and run via `go run ...@version` using `go.mod`'s `toolchain go1.27.5`.
+
 ```bash
 export GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
 
+task doctor              # Print active Go, Task, and a subset of tool versions (pinact may report unknown; see Taskfile.yml for all 7 pinned versions)
+task hooks:install       # Install Lefthook hooks (pre-commit, commit-msg, pre-push, post-merge, post-checkout)
+task fmt                 # Format Go files (gci + gofumpt + goimports)
+task quality             # Run build, vet, vet:cross, fmt:check, lint, mod:check, hooks, editorconfig, actions, secrets
+task test:cover          # Run full test suite with CGO, -race, -shuffle=on, and cross-package coverage
+task ci                  # Run task quality followed by task test:race
+task vulncheck           # Run govulncheck against reachable packages
+```
+
+To use a pre-installed tool binary instead of `go run`, override its variable (for example, `task lint GOLANGCI_LINT=golangci-lint`).
+
+Familiar `Makefile` wrappers remain available and delegate to `Taskfile.yml` without modifying global `go env`:
+
+```bash
 make tidy   # Format code and tidy go.mod / go.sum
-make test   # Run full test suite with -race and coverage
-make audit  # go mod verify, go vet, golangci-lint, govulncheck
-make build  # Build ./tmp/bin/asset-dumper
+make test   # Run full test suite with -race, -shuffle=on, and cross-package coverage
+make audit  # Run task quality and task vulncheck
+make build  # Build ./tmp/bin/asset-dumper with CGO enabled
 ```
 
 > [!NOTE]
 > Automated upstream FlatBuffers and DAO bumps are managed via `.github/workflows/bump.yml`.
+> Release pull requests are prepared manually via `.github/workflows/release-please.yml` (`workflow_dispatch` only, `skip-github-release: true`, no automatic tags or GitHub Releases).
+
+## Documentation
+
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Package boundaries, dependency flow, logging model, and tooling/CI architecture
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Setup, Taskfile commands, Lefthook hooks, Go 1.25 compatibility, and release process
+- [`CHANGELOG.md`](CHANGELOG.md) — Unreleased status and changelog baseline
+- [`SECURITY.md`](SECURITY.md) — Vulnerability disclosure process and current limitations
+- [`docs/README.md`](docs/README.md) — Documentation index
 
 ## Disclaimer
 

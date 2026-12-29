@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -704,4 +706,195 @@ func TestDownloadCommandCancelAfterStreamOpensPreservesExistingFile(t *testing.T
 	require.NoError(t, readErr)
 	assert.Equal(t, []byte("keep"), got)
 	assertNoAtomicTempFiles(t, outDir)
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func buildDownstreamLogFixture(t *testing.T, zipName, unsupportedName string) string {
+	t.Helper()
+	srcDir := t.TempDir()
+	zipData := buildCLIEncryptedZip(t, zipName, map[string][]byte{
+		"sample.json": []byte(`{"ok":true}`),
+	}, -1)
+	require.NoError(t, os.WriteFile(filepath.Join(srcDir, zipName), zipData, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(srcDir, unsupportedName), []byte("skip-me"), 0o600))
+	return srcDir
+}
+
+func setDefaultLogger(t *testing.T, logger *slog.Logger) {
+	t.Helper()
+	prevDefault := slog.Default()
+	prevLogWriter := log.Writer()
+	prevLogFlags := log.Flags()
+	prevLogPrefix := log.Prefix()
+	t.Cleanup(func() {
+		slog.SetDefault(prevDefault)
+		log.SetOutput(prevLogWriter)
+		log.SetFlags(prevLogFlags)
+		log.SetPrefix(prevLogPrefix)
+	})
+	slog.SetDefault(logger)
+}
+
+func TestCLIDownstreamLoggingIsolationAndModes(t *testing.T) {
+	var defaultLog syncBuffer
+	sentinelDefault := slog.New(slog.NewTextHandler(&defaultLog, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	setDefaultLogger(t, sentinelDefault)
+
+	srcDir := buildDownstreamLogFixture(t, "HexaMap.zip", "ignored_note.txt")
+
+	t.Run("Execute routes downstream debug and warn to cfg.Err without mutating default logger", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := cli.Execute(cli.Config{
+			Version: "test",
+			Out:     &stdout,
+			Err:     &stderr,
+			Args:    []string{"-v", "extract", "-s", "jp", "-i", srcDir, "-o", t.TempDir()},
+		})
+		assert.Equal(t, 0, code)
+		assert.Empty(t, stdout.String())
+		assert.Contains(t, stderr.String(), "Deriving key from zip filename")
+		assert.Contains(t, stderr.String(), "HexaMap.zip")
+		assert.Contains(t, stderr.String(), "unsupported file format; skipping file")
+		assert.Contains(t, stderr.String(), "ignored_note.txt")
+		assert.Empty(t, defaultLog.String())
+		assert.Same(t, sentinelDefault, slog.Default())
+	})
+
+	t.Run("ExecuteContext routes downstream logs and respects non-verbose level", func(t *testing.T) {
+		var verboseOut, verboseErr bytes.Buffer
+		code := cli.ExecuteContext(context.Background(), cli.Config{
+			Version: "test",
+			Out:     &verboseOut,
+			Err:     &verboseErr,
+			Args:    []string{"-v", "extract", "-s", "jp", "-i", srcDir, "-o", t.TempDir()},
+		})
+		assert.Equal(t, 0, code)
+		assert.Empty(t, verboseOut.String())
+		assert.Contains(t, verboseErr.String(), "Deriving key from zip filename")
+		assert.Contains(t, verboseErr.String(), "unsupported file format; skipping file")
+
+		var quietOut, quietErr bytes.Buffer
+		code = cli.ExecuteContext(context.Background(), cli.Config{
+			Version: "test",
+			Out:     &quietOut,
+			Err:     &quietErr,
+			Args:    []string{"extract", "-s", "jp", "-i", srcDir, "-o", t.TempDir()},
+		})
+		assert.Equal(t, 0, code)
+		assert.Empty(t, quietOut.String())
+		assert.NotContains(t, quietErr.String(), "Deriving key from zip filename")
+		assert.Contains(t, quietErr.String(), "unsupported file format; skipping file")
+		assert.Empty(t, defaultLog.String())
+	})
+}
+
+func TestCLIRootCommandLoggingFailureAndCancel(t *testing.T) {
+	var defaultLog syncBuffer
+	setDefaultLogger(t, slog.New(slog.NewTextHandler(&defaultLog, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+	srcDir := buildDownstreamLogFixture(t, "HexaMap.zip", "ignored_note.txt")
+
+	var stdout, stderr bytes.Buffer
+	cmd := cli.NewRootCommand(cli.Config{
+		Out: &stdout,
+		Err: &stderr,
+	})
+	cmd.SetArgs([]string{"-v", "extract", "-s", "jp", "-i", srcDir, "-o", t.TempDir()})
+	require.NoError(t, cmd.ExecuteContext(context.Background()))
+	assert.Empty(t, stdout.String())
+	assert.Contains(t, stderr.String(), "Deriving key from zip filename")
+	assert.Contains(t, stderr.String(), "unsupported file format; skipping file")
+
+	var failOut, failErr bytes.Buffer
+	failCmd := cli.NewRootCommand(cli.Config{Out: &failOut, Err: &failErr})
+	missingPath := filepath.Join(t.TempDir(), "missing")
+	failCmd.SetArgs([]string{"-v", "extract", "-s", "jp", "-i", missingPath, "-o", t.TempDir()})
+	require.Error(t, failCmd.ExecuteContext(context.Background()))
+	assert.Empty(t, failOut.String())
+	assert.Contains(t, failErr.String(), "verbose mode enabled")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var cancelOut, cancelErr bytes.Buffer
+	cancelCode := cli.ExecuteContext(ctx, cli.Config{
+		Out:  &cancelOut,
+		Err:  &cancelErr,
+		Args: []string{"-v", "extract", "-s", "jp", "-i", srcDir, "-o", t.TempDir()},
+	})
+	assert.Equal(t, 1, cancelCode)
+	assert.Empty(t, cancelOut.String())
+	assert.Contains(t, cancelErr.String(), "context canceled")
+	assert.Empty(t, defaultLog.String())
+}
+
+func TestCLIConcurrentInvocationsDoNotMixLogs(t *testing.T) {
+	var defaultLog syncBuffer
+	setDefaultLogger(t, slog.New(slog.NewTextHandler(&defaultLog, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+	alphaSrc := buildDownstreamLogFixture(t, "AlphaMap.zip", "alpha_only.txt")
+	betaSrc := buildDownstreamLogFixture(t, "BetaMap.zip", "beta_only.txt")
+
+	const iterations = 8
+	for range iterations {
+		var alphaOut, alphaErr, betaOut, betaErr syncBuffer
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var alphaCode, betaCode int
+
+		wg.Go(func() {
+			<-start
+			alphaCode = cli.Execute(cli.Config{
+				Version: "test",
+				Out:     &alphaOut,
+				Err:     &alphaErr,
+				Args:    []string{"-v", "extract", "-s", "jp", "-i", alphaSrc, "-o", t.TempDir()},
+			})
+		})
+		wg.Go(func() {
+			<-start
+			betaCode = cli.Execute(cli.Config{
+				Version: "test",
+				Out:     &betaOut,
+				Err:     &betaErr,
+				Args:    []string{"extract", "-s", "jp", "-i", betaSrc, "-o", t.TempDir()},
+			})
+		})
+
+		close(start)
+		wg.Wait()
+
+		assert.Equal(t, 0, alphaCode)
+		assert.Equal(t, 0, betaCode)
+		assert.Empty(t, alphaOut.String())
+		assert.Empty(t, betaOut.String())
+
+		aLog := alphaErr.String()
+		bLog := betaErr.String()
+		assert.Contains(t, aLog, "AlphaMap.zip")
+		assert.Contains(t, aLog, "alpha_only.txt")
+		assert.NotContains(t, aLog, "BetaMap.zip")
+		assert.NotContains(t, aLog, "beta_only.txt")
+
+		assert.Contains(t, bLog, "beta_only.txt")
+		assert.NotContains(t, bLog, "Deriving key from zip filename")
+		assert.NotContains(t, bLog, "AlphaMap.zip")
+		assert.NotContains(t, bLog, "alpha_only.txt")
+	}
+	assert.Empty(t, defaultLog.String())
 }

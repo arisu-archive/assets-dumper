@@ -21,9 +21,13 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/mutecomm/go-sqlcipher/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/arisu-archive/assets-dumper/pkg/extractor"
+	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	_ "github.com/mutecomm/go-sqlcipher/v4"
 
 	aronabattle "github.com/arisu-archive/arona-dao/battle"
 	aronaflatdata "github.com/arisu-archive/arona-flatbuffers/go/flatdata"
@@ -32,9 +36,6 @@ import (
 	planabattle "github.com/arisu-archive/plana-dao/battle"
 	planaexcel "github.com/arisu-archive/plana-flatbuffers/go/excel"
 	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
-
-	"github.com/arisu-archive/assets-dumper/pkg/extractor"
-	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
 
 type sqlInsert struct {
@@ -105,6 +106,21 @@ func assertNoSecretLeak(t *testing.T, text string, key []byte) {
 	}
 	assert.NotContains(t, text, "_pragma_key")
 	assert.NotContains(t, text, "_pragma_cipher_page_size")
+}
+
+func setTestTempDir(t *testing.T) string {
+	t.Helper()
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+	t.Setenv("TMP", tmpDir)
+	t.Setenv("TEMP", tmpDir)
+
+	wantInfo, err := os.Stat(tmpDir)
+	require.NoError(t, err)
+	gotInfo, err := os.Stat(os.TempDir())
+	require.NoError(t, err)
+	require.True(t, os.SameFile(wantInfo, gotInfo), "os.TempDir() = %q, want %q", os.TempDir(), tmpDir)
+	return tmpDir
 }
 
 func assertNoSpoolLeaks(t *testing.T, tmpRoot string) {
@@ -263,12 +279,12 @@ func hashDirectoryFiles(t *testing.T, root string) map[string]string {
 	return hashes
 }
 
-func populateRegionBattleFixtures(t *testing.T, tc regionTestCase, key []byte) (dirA, dirB string) {
+func populateRegionBattleFixtures(t *testing.T, tc regionTestCase, key []byte) [2]string {
 	t.Helper()
 	dirs := [2]string{t.TempDir(), t.TempDir()}
 	populateLogicEffectFixtures(t, tc, key, dirs)
 	populateSkillFixtures(t, tc, key, dirs)
-	return dirs[0], dirs[1]
+	return dirs
 }
 
 func populateLogicEffectFixtures(t *testing.T, tc regionTestCase, key []byte, dirs [2]string) {
@@ -396,8 +412,7 @@ func assertExtractedBattleOutputs(t *testing.T, outDir string, key []byte) {
 }
 
 func TestBattleExtractionBothRegionsAndDeterminism(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 
 	regions := []regionTestCase{
 		{
@@ -419,7 +434,8 @@ func TestBattleExtractionBothRegionsAndDeterminism(t *testing.T) {
 	for _, tc := range regions {
 		t.Run(tc.name, func(t *testing.T) {
 			key := randomKey(t)
-			inA, inB := populateRegionBattleFixtures(t, tc, key)
+			dirs := populateRegionBattleFixtures(t, tc, key)
+			inA, inB := dirs[0], dirs[1]
 
 			rawA, err := os.ReadFile(filepath.Join(inA, "LogicEffectDataDBSchema.db"))
 			require.NoError(t, err)
@@ -445,8 +461,7 @@ func TestBattleExtractionBothRegionsAndDeterminism(t *testing.T) {
 }
 
 func TestBattleExtractionAuthAndMetadataFailures(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 	validKey := randomKey(t)
 	wrongKey := randomKey(t)
 
@@ -502,8 +517,7 @@ func TestBattleExtractionAuthAndMetadataFailures(t *testing.T) {
 }
 
 func TestBattleExtractionRowAndIdentityFailures(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 	validKey := randomKey(t)
 
 	t.Run("duplicate keys fail", func(t *testing.T) {
@@ -543,8 +557,7 @@ func TestBattleExtractionRowAndIdentityFailures(t *testing.T) {
 }
 
 func TestBattleExtractionInvalidRowStorageFailures(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 	validKey := randomKey(t)
 
 	cases := []struct {
@@ -597,8 +610,7 @@ func TestBattleExtractionInvalidRowStorageFailures(t *testing.T) {
 }
 
 func TestBattleExtractionDecodeAndSaveCleanupFailures(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 	validKey := randomKey(t)
 
 	validBlob := encodeJapanSkillVisual(t, "Vis_01")
@@ -743,14 +755,24 @@ func japanAdjacentEntries() []adjacentEntry {
 	}
 }
 
-func buildOverlapFixtures(t *testing.T, key []byte) (zipPath, dbPath string, rawAdjacent map[string][]byte) {
+type overlapFixture struct {
+	zipPath     string
+	dbPath      string
+	rawAdjacent map[string][]byte
+}
+
+func buildOverlapFixtures(t *testing.T, key []byte) overlapFixture {
 	t.Helper()
 	fixtureDir := t.TempDir()
-	zipPath = filepath.Join(fixtureDir, "Excel.zip")
-	dbPath = filepath.Join(fixtureDir, "ExcelDB.db")
-	rawAdjacent = buildOverlapZipFixture(t, zipPath)
+	zipPath := filepath.Join(fixtureDir, "Excel.zip")
+	dbPath := filepath.Join(fixtureDir, "ExcelDB.db")
+	rawAdjacent := buildOverlapZipFixture(t, zipPath)
 	buildOverlapDBFixture(t, dbPath, key)
-	return zipPath, dbPath, rawAdjacent
+	return overlapFixture{
+		zipPath:     zipPath,
+		dbPath:      dbPath,
+		rawAdjacent: rawAdjacent,
+	}
 }
 
 func buildOverlapZipFixture(t *testing.T, zipPath string) map[string][]byte {
@@ -900,7 +922,8 @@ func TestJapanSameNamedTableOverlapAndAdjacentEntries(t *testing.T) {
 	}
 
 	key := randomKey(t)
-	zipPath, dbPath, rawAdjacent := buildOverlapFixtures(t, key)
+	fix := buildOverlapFixtures(t, key)
+	zipPath, dbPath, rawAdjacent := fix.zipPath, fix.dbPath, fix.rawAdjacent
 
 	orders := []struct {
 		name  string
@@ -932,7 +955,7 @@ func TestBattleAndExcelDBUppercaseExtensionParity(t *testing.T) {
 		encodeSkill:  encodeJapanSkillLogic,
 		encodeVisual: encodeJapanSkillVisual,
 	}
-	srcDir, _ := populateRegionBattleFixtures(t, tc, key)
+	srcDir := populateRegionBattleFixtures(t, tc, key)[0]
 	buildOverlapDBFixture(t, filepath.Join(srcDir, "ExcelDB.db"), key)
 
 	dbStems := []string{

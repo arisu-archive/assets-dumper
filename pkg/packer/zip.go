@@ -13,13 +13,13 @@ import (
 	"slices"
 	"strings"
 
-	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
-
 	"github.com/arisu-archive/assets-dumper/internal/archive"
 	"github.com/arisu-archive/assets-dumper/internal/atomicfile"
 	"github.com/arisu-archive/assets-dumper/internal/exceldb"
 	"github.com/arisu-archive/assets-dumper/internal/table"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
 )
 
 type zipEntryReplacement struct {

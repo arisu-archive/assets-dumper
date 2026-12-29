@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
 	aronabattle "github.com/arisu-archive/arona-dao/battle"
 	planabattle "github.com/arisu-archive/plana-dao/battle"
-
-	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
 
 type daoProvider interface {

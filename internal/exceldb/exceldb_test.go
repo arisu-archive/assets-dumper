@@ -15,16 +15,17 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/mutecomm/go-sqlcipher/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	planaexcel "github.com/arisu-archive/plana-flatbuffers/go/excel"
 
 	"github.com/arisu-archive/assets-dumper/internal/atomicfile"
 	"github.com/arisu-archive/assets-dumper/internal/exceldb"
 	"github.com/arisu-archive/assets-dumper/internal/table"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	_ "github.com/mutecomm/go-sqlcipher/v4"
+
+	planaexcel "github.com/arisu-archive/plana-flatbuffers/go/excel"
 )
 
 type sqlInsert struct {
@@ -124,13 +125,19 @@ func assertNoTempOrJournalFiles(t *testing.T, dir string) {
 	}
 }
 
-func buildSampleExtractDB(t *testing.T, key []byte) (dbPath string, row1, row2 []byte) {
+type sampleExtractFixture struct {
+	dbPath string
+	row1   []byte
+	row2   []byte
+}
+
+func buildSampleExtractDB(t *testing.T, key []byte) sampleExtractFixture {
 	t.Helper()
-	dbPath = filepath.Join(t.TempDir(), "ExcelDB.db")
-	row1 = marshalExcel(t, &planaexcel.AcademyLocationExcelDto{
+	dbPath := filepath.Join(t.TempDir(), "ExcelDB.db")
+	row1 := marshalExcel(t, &planaexcel.AcademyLocationExcelDto{
 		ID: 101, LocalizeEtcID: 201, PrefabPath: "Prefabs/Loc1", OpenTeacherRank: 5,
 	})
-	row2 = marshalExcel(t, &planaexcel.AcademyLocationExcelDto{
+	row2 := marshalExcel(t, &planaexcel.AcademyLocationExcelDto{
 		ID: 102, LocalizeEtcID: 202, PrefabPath: "Prefabs/Loc2", OpenTeacherRank: 10,
 	})
 	createTestDB(t, testDBSpec{
@@ -147,14 +154,15 @@ func buildSampleExtractDB(t *testing.T, key []byte) (dbPath string, row1, row2 [
 			{`INSERT INTO "UnknownCustomDBSchema" VALUES (?)`, []any{[]byte{1, 2, 3}}},
 		},
 	})
-	return dbPath, row1, row2
+	return sampleExtractFixture{dbPath: dbPath, row1: row1, row2: row2}
 }
 
 func TestExtractStreamingFormatAndValidation(t *testing.T) {
 	t.Parallel()
 
 	key := randomKey(t)
-	dbPath, row1, row2 := buildSampleExtractDB(t, key)
+	fix := buildSampleExtractDB(t, key)
+	dbPath, row1, row2 := fix.dbPath, fix.row1, fix.row2
 
 	outDir := t.TempDir()
 	require.NoError(t, exceldb.Extract(context.Background(), exceldb.ExtractConfig{
@@ -185,7 +193,7 @@ func TestExtractRejectsInvalidServerAndWrongKey(t *testing.T) {
 	t.Parallel()
 
 	key := randomKey(t)
-	dbPath, _, _ := buildSampleExtractDB(t, key)
+	dbPath := buildSampleExtractDB(t, key).dbPath
 
 	err := exceldb.Extract(context.Background(), exceldb.ExtractConfig{
 		Server: resourceapi.ServerUnknown, InputPath: dbPath, OutputDir: t.TempDir(), Key: key,
@@ -202,9 +210,15 @@ func TestExtractRejectsInvalidServerAndWrongKey(t *testing.T) {
 	assert.NotContains(t, err.Error(), "_pragma_key")
 }
 
-func buildPackFixtureDB(t *testing.T, key []byte) (basePath string, locJSON, gachaJSON []byte) {
+type packDBFixture struct {
+	basePath  string
+	locJSON   []byte
+	gachaJSON []byte
+}
+
+func buildPackFixtureDB(t *testing.T, key []byte) packDBFixture {
 	t.Helper()
-	basePath = filepath.Join(t.TempDir(), "ExcelDB.db")
+	basePath := filepath.Join(t.TempDir(), "ExcelDB.db")
 	loc1 := &planaexcel.AcademyLocationExcelDto{
 		ID: 101, LocalizeEtcID: 201, PrefabPath: "Prefabs/Loc1", OpenTeacherRank: 5,
 	}
@@ -233,19 +247,19 @@ func buildPackFixtureDB(t *testing.T, key []byte) (basePath string, locJSON, gac
 	require.NoError(t, exceldb.Extract(context.Background(), exceldb.ExtractConfig{
 		Server: resourceapi.ServerJapan, InputPath: basePath, OutputDir: extractDir, Key: key,
 	}))
-	var err error
-	locJSON, err = os.ReadFile(filepath.Join(extractDir, "ExcelDB", "AcademyLocationExcel.json"))
+	locJSON, err := os.ReadFile(filepath.Join(extractDir, "ExcelDB", "AcademyLocationExcel.json"))
 	require.NoError(t, err)
-	gachaJSON, err = os.ReadFile(filepath.Join(extractDir, "ExcelDB", "GachaSelectPickupGroupExcel.json"))
+	gachaJSON, err := os.ReadFile(filepath.Join(extractDir, "ExcelDB", "GachaSelectPickupGroupExcel.json"))
 	require.NoError(t, err)
-	return basePath, locJSON, gachaJSON
+	return packDBFixture{basePath: basePath, locJSON: locJSON, gachaJSON: gachaJSON}
 }
 
 func TestPackUnmodifiedPreservesExactBytes(t *testing.T) {
 	t.Parallel()
 
 	key := randomKey(t)
-	basePath, locJSON, gachaJSON := buildPackFixtureDB(t, key)
+	fix := buildPackFixtureDB(t, key)
+	basePath, locJSON, gachaJSON := fix.basePath, fix.locJSON, fix.gachaJSON
 
 	outDir := t.TempDir()
 	outPath := filepath.Join(outDir, "ExcelDB.db")
@@ -272,7 +286,8 @@ func TestPackSafeModificationRowIDAndWithoutRowID(t *testing.T) {
 	t.Parallel()
 
 	key := randomKey(t)
-	basePath, locJSON, gachaJSON := buildPackFixtureDB(t, key)
+	fix := buildPackFixtureDB(t, key)
+	basePath, locJSON, gachaJSON := fix.basePath, fix.locJSON, fix.gachaJSON
 	origLocBlobs := queryRawBlobs(t, basePath, key, "AcademyLocationDBSchema")
 
 	editedLoc := bytes.ReplaceAll(locJSON, []byte(`"Prefabs/Loc2"`), []byte(`"Prefabs/Loc2Mod"`))
@@ -325,7 +340,7 @@ func TestPackRejectsUnsafeEditsWithoutTouchingBase(t *testing.T) {
 	t.Parallel()
 
 	key := randomKey(t)
-	basePath, _, _ := buildPackFixtureDB(t, key)
+	basePath := buildPackFixtureDB(t, key).basePath
 	origBaseBytes, err := os.ReadFile(basePath)
 	require.NoError(t, err)
 

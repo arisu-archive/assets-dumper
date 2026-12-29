@@ -19,19 +19,20 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/mutecomm/go-sqlcipher/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
-	memorypack "github.com/arisu-archive/memorypack-go/v2"
-	planabattle "github.com/arisu-archive/plana-dao/battle"
-	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
 
 	"github.com/arisu-archive/assets-dumper/internal/archive"
 	"github.com/arisu-archive/assets-dumper/internal/cli"
 	"github.com/arisu-archive/assets-dumper/internal/provider"
 	"github.com/arisu-archive/assets-dumper/pkg/extractor"
+
+	_ "github.com/mutecomm/go-sqlcipher/v4"
+
+	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
+	memorypack "github.com/arisu-archive/memorypack-go/v2"
+	planabattle "github.com/arisu-archive/plana-dao/battle"
+	planaflatdata "github.com/arisu-archive/plana-flatbuffers/go/flatdata"
 )
 
 type cliLogicDoc struct {
@@ -103,9 +104,23 @@ func assertNoKeyMaterial(t *testing.T, output string, keys ...[]byte) {
 	assert.NotContains(t, output, "_pragma_cipher_page_size")
 }
 
+func setTestTempDir(t *testing.T) string {
+	t.Helper()
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+	t.Setenv("TMP", tmpDir)
+	t.Setenv("TEMP", tmpDir)
+
+	wantInfo, err := os.Stat(tmpDir)
+	require.NoError(t, err)
+	gotInfo, err := os.Stat(os.TempDir())
+	require.NoError(t, err)
+	require.True(t, os.SameFile(wantInfo, gotInfo), "os.TempDir() = %q, want %q", os.TempDir(), tmpDir)
+	return tmpDir
+}
+
 func TestExtractCommandHappyPaths(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	_ = setTestTempDir(t)
 
 	key := testRandomKey(t)
 	keyB64 := base64.StdEncoding.EncodeToString(key)
@@ -216,8 +231,7 @@ func TestExtractCommandRejectsConflictingAndInvalidKeys(t *testing.T) {
 }
 
 func TestExtractRootCommandWrapperNoSecretOrSpoolLeak(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 
 	key := testRandomKey(t)
 	wrongKey := testRandomKey(t)
@@ -444,8 +458,7 @@ func buildJapanCatalogFixture(t *testing.T, srcDir string) japanFixture {
 }
 
 func TestExtractCommandCatalogJapanEndToEnd(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 
 	srcDir := t.TempDir()
 	outDir := t.TempDir()
@@ -763,7 +776,7 @@ func TestExtractCommandKeyStdinRespectsContextCancel(t *testing.T) {
 		_ = pr.Close()
 	})
 
-	secretPrefix := "c2VjcmV0LWtleS1wcmVmaXg="
+	secretPrefix := base64.StdEncoding.EncodeToString(testRandomKey(t))
 	_, err = pw.WriteString(secretPrefix)
 	require.NoError(t, err)
 

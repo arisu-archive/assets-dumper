@@ -1,0 +1,29 @@
+name: Release Please
+
+# Manual-only until downstream workflows stop installing assets-dumper@latest:
+# publishing the first Git tag would change @latest resolution and could cause
+# downstream schema updates to skip. This workflow only opens or updates a
+# release PR against master and never creates tags or GitHub Releases.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create or update release PR
+        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          target-branch: master
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true

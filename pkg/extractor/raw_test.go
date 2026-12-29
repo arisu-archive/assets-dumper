@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
-
 	"github.com/arisu-archive/assets-dumper/pkg/extractor"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+
+	fbsutils "github.com/arisu-archive/bluearchive-fbs-utils"
 )
 
 func buildEncryptedZipBytes(t *testing.T, passwordName string, entries map[string][]byte) []byte {
@@ -148,8 +148,7 @@ func buildJapanRawFixture(t *testing.T, srcDir string) ([]resourceapi.Archive, m
 }
 
 func TestCatalogRawExtractJapanNestedPackAndStandalone(t *testing.T) {
-	spoolTmp := t.TempDir()
-	t.Setenv("TMPDIR", spoolTmp)
+	spoolTmp := setTestTempDir(t)
 
 	srcDir := t.TempDir()
 	outDir := t.TempDir()
@@ -240,9 +239,7 @@ func TestCatalogRawExtractGlobalSubdirectoriesAndSingleFile(t *testing.T) {
 
 func TestLegacyModeNestedPatchPackBehavior(t *testing.T) {
 	var logBuf bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	setDefaultLogger(t, slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
 	srcDir := t.TempDir()
 	innerZip := buildEncryptedZipBytes(t, "grid_01.zip", map[string][]byte{"grid_01.bytes": []byte("grid")})
@@ -275,9 +272,7 @@ func TestLegacyModeNestedPatchPackBehavior(t *testing.T) {
 
 func TestLegacyModeUppercaseExtensionsRouteIdentically(t *testing.T) {
 	var logBuf bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	setDefaultLogger(t, slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
 	srcDir := t.TempDir()
 	innerZip := buildEncryptedZipBytes(t, "grid_01.zip", map[string][]byte{"grid_01.bytes": []byte("grid")})

@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/arisu-archive/assets-dumper/internal/logging"
 	"github.com/arisu-archive/assets-dumper/pkg/extractor"
 	"github.com/arisu-archive/assets-dumper/pkg/packer"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
@@ -44,35 +45,32 @@ type Config struct {
 }
 
 type app struct {
-	newClient        ClientFactory
-	newExtractor     ExtractorFactory
-	pack             PackFunc
-	verbose          bool
-	logger           *slog.Logger
-	setDefaultLogger bool
-	prevLogger       *slog.Logger
-	replacedLogger   bool
+	newClient    ClientFactory
+	newExtractor ExtractorFactory
+	pack         PackFunc
+	verbose      bool
+	logger       *slog.Logger
 }
 
 // Execute runs the CLI with OS interrupt and SIGTERM cancellation via signal.NotifyContext
-// and returns the process exit code (0 on success, 1 on failure).
+// and returns the process exit code (0 on success, 1 on failure) without mutating
+// process-global logger state.
 func Execute(cfg Config) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	context.AfterFunc(ctx, stop)
 
-	return runCLI(ctx, cfg, true)
+	return runCLI(ctx, cfg)
 }
 
 // ExecuteContext runs the CLI with the provided context and returns the process exit code
-// without mutating process-global logger state, making it safe for concurrent tests.
+// without mutating process-global logger state, making it safe for concurrent invocations.
 func ExecuteContext(ctx context.Context, cfg Config) int {
-	return runCLI(ctx, cfg, false)
+	return runCLI(ctx, cfg)
 }
 
-func runCLI(ctx context.Context, cfg Config, setDefaultLogger bool) int {
-	rootCmd, instance := buildRootCommand(cfg, setDefaultLogger)
-	defer instance.restoreDefaultLogger()
+func runCLI(ctx context.Context, cfg Config) int {
+	rootCmd, instance := buildRootCommand(cfg)
 
 	if cfg.Args != nil {
 		rootCmd.SetArgs(cfg.Args)
@@ -88,11 +86,11 @@ func runCLI(ctx context.Context, cfg Config, setDefaultLogger bool) int {
 // NewRootCommand constructs a fresh Cobra root command tree wired with cfg.
 // Each invocation produces an independent command tree suitable for isolated tests.
 func NewRootCommand(cfg Config) *cobra.Command {
-	rootCmd, _ := buildRootCommand(cfg, false)
+	rootCmd, _ := buildRootCommand(cfg)
 	return rootCmd
 }
 
-func buildRootCommand(cfg Config, setDefaultLogger bool) (*cobra.Command, *app) {
+func buildRootCommand(cfg Config) (*cobra.Command, *app) {
 	inStream := cfg.In
 	if inStream == nil {
 		inStream = os.Stdin
@@ -122,11 +120,10 @@ func buildRootCommand(cfg Config, setDefaultLogger bool) (*cobra.Command, *app) 
 	}
 
 	instance := &app{
-		newClient:        newClient,
-		newExtractor:     newExtractor,
-		pack:             packFn,
-		logger:           newStderrLogger(errStream, false),
-		setDefaultLogger: setDefaultLogger,
+		newClient:    newClient,
+		newExtractor: newExtractor,
+		pack:         packFn,
+		logger:       newStderrLogger(errStream, false),
 	}
 
 	rootCmd := &cobra.Command{
@@ -172,20 +169,10 @@ func buildRootCommand(cfg Config, setDefaultLogger bool) (*cobra.Command, *app) 
 
 func (a *app) configureLogging(cmd *cobra.Command) {
 	a.logger = newStderrLogger(cmd.ErrOrStderr(), a.verbose)
-	if a.setDefaultLogger {
-		a.prevLogger = slog.Default()
-		a.replacedLogger = true
-		slog.SetDefault(a.logger)
-	}
+	ctx := logging.WithLogger(cmd.Context(), a.logger)
+	cmd.SetContext(ctx)
 	if a.verbose {
-		a.logger.DebugContext(cmd.Context(), "verbose mode enabled")
-	}
-}
-
-func (a *app) restoreDefaultLogger() {
-	if a.replacedLogger && a.prevLogger != nil {
-		slog.SetDefault(a.prevLogger)
-		a.replacedLogger = false
+		a.logger.DebugContext(ctx, "verbose mode enabled")
 	}
 }
 

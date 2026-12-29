@@ -8,12 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/arisu-archive/assets-dumper/internal/atomicfile"
+	"github.com/arisu-archive/assets-dumper/internal/logging"
 	"github.com/arisu-archive/assets-dumper/internal/table"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
@@ -169,7 +169,12 @@ func (s *extractSession) streamTables(ctx context.Context, planned []plannedExtr
 }
 
 func (s *extractSession) streamTableJSON(ctx context.Context, item plannedExtractTable, w io.Writer) error {
-	slog.DebugContext(ctx, "Extracting ExcelDB table", "table", item.sqlName, "schema", item.excelName)
+	logging.FromContext(ctx).DebugContext(
+		ctx,
+		"Extracting ExcelDB table",
+		"table", item.sqlName,
+		"schema", item.excelName,
+	)
 
 	//nolint:gosec // item.sqlName comes from sqlite_master and is quoted via quoteSQLiteIdent.
 	query := `SELECT "Bytes" FROM ` + quoteSQLiteIdent(item.sqlName)
@@ -185,7 +190,7 @@ func (s *extractSession) streamTableJSON(ctx context.Context, item plannedExtrac
 		return fmt.Errorf("lookup schema for %q: %w", item.excelName, lookupErr)
 	}
 	if unknownSchema {
-		slog.WarnContext(ctx, "ExcelDB table schema not found", "name", item.excelName)
+		logging.FromContext(ctx).WarnContext(ctx, "ExcelDB table schema not found", "name", item.excelName)
 	}
 
 	jw := newExcelJSONWriter(w)

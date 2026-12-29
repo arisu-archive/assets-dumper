@@ -1,0 +1,101 @@
+lefthook: test ! -f lefthook.yml || task -s -t ./Taskfile.yml hooks:run --
+
+pre-commit:
+  parallel: true
+  skip:
+    - merge
+    - rebase
+  commands:
+    whitespace-conflicts:
+      run: git diff --cached --check
+      fail_text: Fix trailing whitespace or unresolved merge conflict markers in staged files.
+    large-files:
+      run: task files:size:check
+      fail_text: Remove or unstage files exceeding 1 MiB before committing.
+    secrets-staged:
+      run: task secrets:staged
+      fail_text: Remove leaked secrets detected by gitleaks before committing.
+    editorconfig:
+      run: task editorconfig:check -- {staged_files}
+      fail_text: Fix .editorconfig violations in staged files.
+    fmt-check:
+      glob: '*.go'
+      run: task fmt:check -- {staged_files}
+      fail_text: Run 'task fmt' to format Go files.
+    vet:
+      glob: '*.go'
+      run: task vet
+    lint:
+      glob: '{go.mod,go.sum,.golangci.yml,.golangci.yaml,*.go}'
+      run: task lint
+      fail_text: Fix the findings above, stage the fix and commit again. A finding can be in a file that you did not stage.
+    mod-check:
+      glob: '{go.mod,go.sum,*.go}'
+      run: task mod:check
+      fail_text: Run 'task tidy' to reconcile go.mod and go.sum.
+    golangci-config:
+      glob: '.golangci.{yml,yaml}'
+      run: task lint:config
+    lefthook-config:
+      glob: 'lefthook.yml'
+      run: task hooks:check
+    actions-lint:
+      glob: '.github/workflows/*.{yml,yaml}'
+      run: task actions:lint -- {staged_files}
+    actions-pin:
+      glob: '.github/workflows/*.{yml,yaml}'
+      run: task actions:pin:check -- {staged_files}
+      fail_text: Run 'task actions:pin' to pin GitHub Actions to full commit SHAs.
+
+commit-msg:
+  commands:
+    conventional-commits:
+      run: task commit-msg -- {1}
+
+pre-push:
+  parallel: true
+  commands:
+    build:
+      run: task build
+    fmt-check:
+      run: task fmt:check
+      fail_text: Run 'task fmt' to format Go files.
+    vet:
+      run: task vet
+    vet-cross:
+      run: task vet:cross
+    lint:
+      run: task lint
+    mod-check:
+      run: task mod:check
+      fail_text: Run 'task tidy' to reconcile go.mod and go.sum.
+    hooks-check:
+      run: task hooks:check
+    editorconfig:
+      run: task editorconfig:check
+    actions-lint:
+      run: task actions:lint
+    actions-pin:
+      run: task actions:pin:check
+      fail_text: Run 'task actions:pin' to pin GitHub Actions to full commit SHAs.
+    secrets-check:
+      run: task secrets:check
+    test:
+      run: task test:race
+
+post-merge:
+  commands:
+    mod-download:
+      files: git diff-tree -r --name-only --no-commit-id ORIG_HEAD HEAD
+      glob: '{go.mod,go.sum}'
+      run: go mod download
+
+post-checkout:
+  commands:
+    mod-download:
+      # Lefthook replaces {1} and {2} in `run`, not in `files`. Only exit status 1
+      # means that the files differ. For a new worktree Git passes zeros as the
+      # old commit and `git diff` ends with 128: Go downloads modules on demand.
+      run: |
+        git diff --quiet {1} {2} -- go.mod go.sum 2>/dev/null
+        [ $? -ne 1 ] || go mod download
