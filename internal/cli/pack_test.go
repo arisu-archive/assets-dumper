@@ -7,8 +7,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,12 +88,7 @@ func buildPackExcelDBFixture(t *testing.T, dbPath string, key []byte) {
 	blob1, err := row1.Marshal()
 	require.NoError(t, err)
 
-	q := url.Values{}
-	q.Set("_pragma_key", fmt.Sprintf("x'%x'", key))
-	q.Set("_pragma_cipher_page_size", "4096")
-	dsn := (&url.URL{Scheme: "file", Path: dbPath, RawQuery: q.Encode()}).String()
-
-	db, err := sql.Open("sqlite3", dsn)
+	db, err := sql.Open("sqlite3", cliTestSQLiteDSN(t, dbPath, key))
 	require.NoError(t, err)
 	defer func() {
 		require.NoError(t, db.Close())

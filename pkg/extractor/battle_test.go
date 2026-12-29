@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -138,14 +139,21 @@ func assertNoSpoolLeaks(t *testing.T, tmpRoot string) {
 
 func createEncryptedDB(t *testing.T, spec dbFixtureSpec) {
 	t.Helper()
+	absPath, err := filepath.Abs(spec.path)
+	require.NoError(t, err)
+
 	q := url.Values{}
 	if len(spec.key) > 0 {
 		q.Set("_pragma_key", fmt.Sprintf("x'%x'", spec.key))
 		q.Set("_pragma_cipher_page_size", "4096")
 	}
+	uriPath := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
 	dsn := (&url.URL{
 		Scheme:   "file",
-		Path:     spec.path,
+		Path:     uriPath,
 		RawQuery: q.Encode(),
 	}).String()
 
@@ -988,4 +996,116 @@ func TestBattleAndExcelDBUppercaseExtensionParity(t *testing.T) {
 			assert.Equal(t, lowerHashes, upperHashes)
 		})
 	}
+}
+
+type specialPathRegionCase struct {
+	name        string
+	server      resourceapi.Server
+	encodeLogic func(*testing.T, string, int32, int64) []byte
+}
+
+func TestBattleExtractionSpecialPathsReadOnlyAndCancel(t *testing.T) {
+	spoolTmp := setTestTempDir(t)
+
+	regions := []specialPathRegionCase{
+		{name: "japan", server: resourceapi.ServerJapan, encodeLogic: encodeJapanLogicEffect},
+		{name: "global", server: resourceapi.ServerGlobal, encodeLogic: encodeGlobalLogicEffect},
+	}
+
+	dirNames := []string{
+		"battle dir #1 %25 % 日本語",
+	}
+	if runtime.GOOS != "windows" {
+		dirNames = append(dirNames, `back\slash #1 %25 日本語`)
+	}
+
+	for _, region := range regions {
+		for _, dirName := range dirNames {
+			t.Run(region.name+"/"+dirName, func(t *testing.T) {
+				runBattleSpecialPathCase(t, region, dirName, spoolTmp)
+			})
+		}
+	}
+}
+
+func runBattleSpecialPathCase(t *testing.T, region specialPathRegionCase, dirName, spoolTmp string) {
+	t.Helper()
+
+	ctx := context.Background()
+	key := randomKey(t)
+	specialDir := filepath.Join(t.TempDir(), dirName)
+	require.NoError(t, os.MkdirAll(specialDir, 0o755))
+
+	dbPath := filepath.Join(specialDir, "LogicEffectDataDBSchema.db")
+	blob := region.encodeLogic(t, "Special_Group_01", 3, 77)
+	createEncryptedDB(t, dbFixtureSpec{
+		path: dbPath,
+		key:  key,
+		ddl:  []string{`CREATE TABLE "LogicEffect_PC" ("GroupId" TEXT, "Level" INTEGER, "Bytes" BLOB)`},
+		inserts: []sqlInsert{
+			{`INSERT INTO "LogicEffect_PC" VALUES (?, ?, ?)`, []any{"Special_Group_01", 3, blob}},
+		},
+	})
+
+	info, err := os.Stat(dbPath)
+	require.NoError(t, err)
+	assert.False(t, info.IsDir())
+	assert.Positive(t, info.Size())
+
+	origBytes, err := os.ReadFile(dbPath)
+	require.NoError(t, err)
+	dirEntries, err := os.ReadDir(specialDir)
+	require.NoError(t, err)
+	require.Len(t, dirEntries, 1)
+	assert.Equal(t, "LogicEffectDataDBSchema.db", dirEntries[0].Name())
+
+	require.NoError(t, os.Chmod(dbPath, 0o400))
+	t.Cleanup(func() {
+		_ = os.Chmod(dbPath, 0o600)
+	})
+
+	outDir := t.TempDir()
+	client := extractor.New(region.server, extractor.WithKey(key))
+	require.NoError(t, client.Extract(ctx, dbPath, outDir))
+
+	gotBytes, err := os.ReadFile(filepath.Join(outDir, "LogicEffectDataDBSchema", "LogicEffect_PC.json"))
+	require.NoError(t, err)
+	var doc logicEffectDoc
+	require.NoError(t, json.Unmarshal(gotBytes, &doc))
+	require.Len(t, doc.DataList, 1)
+	assert.Equal(t, "Special_Group_01", doc.DataList[0].GroupID)
+	assert.Equal(t, int32(3), doc.DataList[0].Level)
+	assert.InDelta(t, float64(77), doc.DataList[0].Data["LimitAmount"], 0)
+
+	afterBytes, err := os.ReadFile(dbPath)
+	require.NoError(t, err)
+	assert.Equal(t, origBytes, afterBytes)
+
+	assertBattleSpecialPathErrors(t, region.server, dbPath, key)
+	assertNoSpoolLeaks(t, spoolTmp)
+}
+
+func assertBattleSpecialPathErrors(t *testing.T, server resourceapi.Server, dbPath string, key []byte) {
+	t.Helper()
+	ctx := context.Background()
+
+	missingPath := filepath.Join(filepath.Dir(dbPath), "LevelSkillDataDBSchema.db")
+	err := extractor.New(server, extractor.WithKey(key)).Extract(ctx, missingPath, t.TempDir())
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, statErr := os.Stat(missingPath)
+	require.ErrorIs(t, statErr, os.ErrNotExist)
+
+	wrongKey := randomKey(t)
+	err = extractor.New(server, extractor.WithKey(wrongKey)).Extract(ctx, dbPath, t.TempDir())
+	require.ErrorIs(t, err, extractor.ErrBattleDBVerifyFailed)
+	assertNoSecretLeak(t, err.Error(), wrongKey)
+	assertNoSecretLeak(t, err.Error(), key)
+	assert.NotContains(t, err.Error(), "mode=ro")
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	err = extractor.New(server, extractor.WithKey(key)).Extract(canceledCtx, dbPath, t.TempDir())
+	require.ErrorIs(t, err, context.Canceled)
+	assertNoSecretLeak(t, err.Error(), key)
+	assert.NotContains(t, err.Error(), "mode=ro")
 }

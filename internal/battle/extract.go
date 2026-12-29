@@ -235,11 +235,7 @@ func openBattleDatabase(ctx context.Context, inputPath string, key []byte) (*sql
 	q.Set("_pragma_cipher_page_size", "4096")
 	q.Set("mode", "ro")
 
-	dsn := (&url.URL{
-		Scheme:   "file",
-		Path:     absPath,
-		RawQuery: q.Encode(),
-	}).String()
+	dsn := sqliteFileURI(absPath, q)
 
 	db, openErr := sql.Open("sqlite3", dsn)
 	if openErr != nil {
@@ -257,6 +253,18 @@ func openBattleDatabase(ctx context.Context, inputPath string, key []byte) (*sql
 	}
 
 	return db, nil
+}
+
+func sqliteFileURI(absPath string, query url.Values) string {
+	uriPath := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	return (&url.URL{
+		Scheme:   "file",
+		Path:     uriPath,
+		RawQuery: query.Encode(),
+	}).String()
 }
 
 func listBattleTables(ctx context.Context, db *sql.DB, dbName string) ([]string, error) {

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -48,16 +49,29 @@ func randomKey(t *testing.T) []byte {
 	return key
 }
 
-func createTestDB(t *testing.T, spec testDBSpec) {
+func testSQLiteDSN(t *testing.T, dbPath string, key []byte, readOnly bool) string {
 	t.Helper()
+	absPath, err := filepath.Abs(dbPath)
+	require.NoError(t, err)
+
 	q := url.Values{}
-	if len(spec.key) > 0 {
-		q.Set("_pragma_key", fmt.Sprintf("x'%x'", spec.key))
+	if len(key) > 0 {
+		q.Set("_pragma_key", fmt.Sprintf("x'%x'", key))
 		q.Set("_pragma_cipher_page_size", "4096")
 	}
-	dsn := (&url.URL{Scheme: "file", Path: spec.path, RawQuery: q.Encode()}).String()
+	if readOnly {
+		q.Set("mode", "ro")
+	}
+	uriPath := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	return (&url.URL{Scheme: "file", Path: uriPath, RawQuery: q.Encode()}).String()
+}
 
-	db, err := sql.Open("sqlite3", dsn)
+func createTestDB(t *testing.T, spec testDBSpec) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", testSQLiteDSN(t, spec.path, spec.key, false))
 	require.NoError(t, err)
 	defer func() {
 		require.NoError(t, db.Close())
@@ -75,15 +89,7 @@ func createTestDB(t *testing.T, spec testDBSpec) {
 
 func queryRawBlobs(t *testing.T, dbPath string, key []byte, tableName string) [][]byte {
 	t.Helper()
-	q := url.Values{}
-	if len(key) > 0 {
-		q.Set("_pragma_key", fmt.Sprintf("x'%x'", key))
-		q.Set("_pragma_cipher_page_size", "4096")
-	}
-	q.Set("mode", "ro")
-	dsn := (&url.URL{Scheme: "file", Path: dbPath, RawQuery: q.Encode()}).String()
-
-	db, err := sql.Open("sqlite3", dsn)
+	db, err := sql.Open("sqlite3", testSQLiteDSN(t, dbPath, key, true))
 	require.NoError(t, err)
 	defer func() {
 		require.NoError(t, db.Close())
@@ -555,4 +561,180 @@ func TestJSONSemanticallyEqualExactNumbers(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, eq, "expected %s != %s", tc[0], tc[1])
 	}
+}
+
+func assertNoDBSecretLeak(t *testing.T, msg string, keys ...[]byte) {
+	t.Helper()
+	for _, key := range keys {
+		if len(key) == 0 {
+			continue
+		}
+		assert.NotContains(t, msg, string(key))
+		assert.NotContains(t, msg, hex.EncodeToString(key))
+		assert.NotContains(t, msg, strings.ToUpper(hex.EncodeToString(key)))
+		assert.NotContains(t, msg, base64.StdEncoding.EncodeToString(key))
+	}
+	assert.NotContains(t, msg, "_pragma_key")
+	assert.NotContains(t, msg, "_pragma_cipher_page_size")
+	assert.NotContains(t, msg, "mode=ro")
+}
+
+func TestSpecialPathRoundTripReadOnlyAndCancel(t *testing.T) {
+	t.Parallel()
+
+	dirNames := []string{
+		"excel dir #1 %25 % 日本語",
+	}
+	if runtime.GOOS != "windows" {
+		dirNames = append(dirNames, `back\slash #1 %25 日本語`)
+	}
+
+	for _, dirName := range dirNames {
+		t.Run(dirName, func(t *testing.T) {
+			t.Parallel()
+			runSpecialPathExcelDBCase(t, dirName)
+		})
+	}
+}
+
+func runSpecialPathExcelDBCase(t *testing.T, dirName string) {
+	t.Helper()
+
+	key := randomKey(t)
+	specialDir := filepath.Join(t.TempDir(), dirName)
+	require.NoError(t, os.MkdirAll(specialDir, 0o755))
+
+	dbPath := filepath.Join(specialDir, "ExcelDB.db")
+	row1 := marshalExcel(t, &planaexcel.AcademyLocationExcelDto{
+		ID: 101, LocalizeEtcID: 201, PrefabPath: "Prefabs/SpecialOrig", OpenTeacherRank: 5,
+	})
+	createTestDB(t, testDBSpec{
+		path: dbPath,
+		key:  key,
+		ddl: []string{
+			`CREATE TABLE "AcademyLocationDBSchema" ("Id" INTEGER PRIMARY KEY, "Bytes" BLOB)`,
+		},
+		inserts: []sqlInsert{
+			{`INSERT INTO "AcademyLocationDBSchema" VALUES (?, ?)`, []any{101, row1}},
+		},
+	})
+
+	origDBBytes := assertSpecialPathDBOnDisk(t, specialDir, dbPath)
+	extractedJSON := assertSpecialPathReadOnlyExtract(t, dbPath, key, origDBBytes)
+	assertSpecialPathPackAndErrors(t, dbPath, key, extractedJSON)
+}
+
+func assertSpecialPathDBOnDisk(t *testing.T, specialDir, dbPath string) []byte {
+	t.Helper()
+	info, err := os.Stat(dbPath)
+	require.NoError(t, err)
+	assert.False(t, info.IsDir())
+	assert.Positive(t, info.Size())
+
+	origDBBytes, err := os.ReadFile(dbPath)
+	require.NoError(t, err)
+	dirEntries, err := os.ReadDir(specialDir)
+	require.NoError(t, err)
+	require.Len(t, dirEntries, 1)
+	assert.Equal(t, filepath.Base(dbPath), dirEntries[0].Name())
+	return origDBBytes
+}
+
+func assertSpecialPathReadOnlyExtract(t *testing.T, dbPath string, key, origDBBytes []byte) []byte {
+	t.Helper()
+	ctx := context.Background()
+	specialDir := filepath.Dir(dbPath)
+
+	// Read-only entry must not create an empty database when missing.
+	missingPath := filepath.Join(specialDir, "MissingDB.db")
+	err := exceldb.Extract(ctx, exceldb.ExtractConfig{
+		Server: resourceapi.ServerJapan, InputPath: missingPath, OutputDir: t.TempDir(), Key: key,
+	})
+	require.ErrorIs(t, err, exceldb.ErrDBOpenFailed)
+	assertNoDBSecretLeak(t, err.Error(), key)
+	_, statErr := os.Stat(missingPath)
+	require.ErrorIs(t, statErr, os.ErrNotExist)
+
+	// Read-only SQLite URI (mode=ro) must refuse writes even on a writable file.
+	roDB, err := sql.Open("sqlite3", testSQLiteDSN(t, dbPath, key, true))
+	require.NoError(t, err)
+	_, writeErr := roDB.Exec(`INSERT INTO "AcademyLocationDBSchema" VALUES (?, ?)`, 999, []byte{1})
+	require.Error(t, writeErr)
+	require.NoError(t, roDB.Close())
+
+	// Read-only open must work on a 0400 file and leave bytes and directory untouched.
+	require.NoError(t, os.Chmod(dbPath, 0o400))
+	t.Cleanup(func() {
+		_ = os.Chmod(dbPath, 0o600)
+	})
+
+	outDir := t.TempDir()
+	require.NoError(t, exceldb.Extract(ctx, exceldb.ExtractConfig{
+		Server: resourceapi.ServerJapan, InputPath: dbPath, OutputDir: outDir, Key: key,
+	}))
+	extractedJSON, err := os.ReadFile(filepath.Join(outDir, "ExcelDB", "AcademyLocationExcel.json"))
+	require.NoError(t, err)
+	assert.Contains(t, string(extractedJSON), `"Prefabs/SpecialOrig"`)
+
+	afterExtractBytes, err := os.ReadFile(dbPath)
+	require.NoError(t, err)
+	assert.Equal(t, origDBBytes, afterExtractBytes)
+	assertNoTempOrJournalFiles(t, specialDir)
+	return extractedJSON
+}
+
+func assertSpecialPathPackAndErrors(t *testing.T, dbPath string, key, extractedJSON []byte) {
+	t.Helper()
+	ctx := context.Background()
+	specialDir := filepath.Dir(dbPath)
+	dirName := filepath.Base(specialDir)
+
+	editedJSON := bytes.ReplaceAll(
+		extractedJSON,
+		[]byte(`"Prefabs/SpecialOrig"`),
+		[]byte(`"Prefabs/SpecialEdited"`),
+	)
+	separateDir := filepath.Join(t.TempDir(), dirName)
+	require.NoError(t, os.MkdirAll(separateDir, 0o755))
+	separateOut := filepath.Join(separateDir, "ExcelDB.db")
+	res, err := exceldb.Pack(ctx, exceldb.PackRequest{
+		Server: resourceapi.ServerJapan, BasePath: dbPath, OutputPath: separateOut, Key: key,
+		Inputs: []exceldb.InputTable{{Name: "AcademyLocationExcel.json", Data: editedJSON}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"AcademyLocationExcel"}, res.Modified)
+	assertNoTempOrJournalFiles(t, separateDir)
+
+	require.NoError(t, os.Chmod(dbPath, 0o600))
+	res, err = exceldb.Pack(ctx, exceldb.PackRequest{
+		Server: resourceapi.ServerJapan, BasePath: dbPath, OutputPath: dbPath, Key: key,
+		Inputs: []exceldb.InputTable{{Name: "AcademyLocationExcel.json", Data: editedJSON}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"AcademyLocationExcel"}, res.Modified)
+	assertNoTempOrJournalFiles(t, specialDir)
+
+	reExtractDir := t.TempDir()
+	require.NoError(t, exceldb.Extract(ctx, exceldb.ExtractConfig{
+		Server: resourceapi.ServerJapan, InputPath: dbPath, OutputDir: reExtractDir, Key: key,
+	}))
+	gotEdited, err := os.ReadFile(filepath.Join(reExtractDir, "ExcelDB", "AcademyLocationExcel.json"))
+	require.NoError(t, err)
+	assert.Contains(t, string(gotEdited), `"Prefabs/SpecialEdited"`)
+	require.Len(t, queryRawBlobs(t, dbPath, key, "AcademyLocationDBSchema"), 1)
+
+	wrongKey := randomKey(t)
+	err = exceldb.Extract(ctx, exceldb.ExtractConfig{
+		Server: resourceapi.ServerJapan, InputPath: dbPath, OutputDir: t.TempDir(), Key: wrongKey,
+	})
+	require.ErrorIs(t, err, exceldb.ErrDBVerifyFailed)
+	assertNoDBSecretLeak(t, err.Error(), key, wrongKey)
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	err = exceldb.Extract(canceledCtx, exceldb.ExtractConfig{
+		Server: resourceapi.ServerJapan, InputPath: dbPath, OutputDir: t.TempDir(), Key: key,
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	assertNoDBSecretLeak(t, err.Error(), key)
 }

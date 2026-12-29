@@ -57,6 +57,23 @@ func strPtr(s string) *string {
 	return &s
 }
 
+func cliTestSQLiteDSN(t *testing.T, dbPath string, key []byte) string {
+	t.Helper()
+	absPath, err := filepath.Abs(dbPath)
+	require.NoError(t, err)
+
+	q := url.Values{}
+	if len(key) > 0 {
+		q.Set("_pragma_key", fmt.Sprintf("x'%x'", key))
+		q.Set("_pragma_cipher_page_size", "4096")
+	}
+	uriPath := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	return (&url.URL{Scheme: "file", Path: uriPath, RawQuery: q.Encode()}).String()
+}
+
 func buildLogicEffectFixtureDB(t *testing.T, dbPath string, key []byte) {
 	t.Helper()
 	var dao planabattle.LogicEffectDAO = &planabattle.AccumulateDamageFromTargetsEffectDAO{
@@ -72,12 +89,7 @@ func buildLogicEffectFixtureDB(t *testing.T, dbPath string, key []byte) {
 	blob, err := memorypack.Serialize(&dao)
 	require.NoError(t, err)
 
-	q := url.Values{}
-	q.Set("_pragma_key", fmt.Sprintf("x'%x'", key))
-	q.Set("_pragma_cipher_page_size", "4096")
-	dsn := (&url.URL{Scheme: "file", Path: dbPath, RawQuery: q.Encode()}).String()
-
-	db, err := sql.Open("sqlite3", dsn)
+	db, err := sql.Open("sqlite3", cliTestSQLiteDSN(t, dbPath, key))
 	require.NoError(t, err)
 	defer func() {
 		require.NoError(t, db.Close())
