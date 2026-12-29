@@ -4,20 +4,6 @@ on:
   repository_dispatch:
     types: [bump-flatbuffers]
   workflow_dispatch:
-    inputs:
-      region:
-        description: Region to bump
-        type: choice
-        default: all
-        options: [all, arona, plana]
-      flatbuffers_version:
-        description: Target flatbuffers version (e.g. v0.20.0)
-        type: string
-        required: false
-      dao_version:
-        description: Target dao version (e.g. v1.0.0)
-        type: string
-        required: false
 
 permissions:
   contents: read
@@ -36,81 +22,21 @@ jobs:
           cache: false
       - name: Bump flatbuffers and DAO dependencies
         id: bump
-        env:
-          REGION: ${{ inputs.region || 'all' }}
-          FB_VER: ${{ inputs.flatbuffers_version }}
-          DAO_VER: ${{ inputs.dao_version }}
         run: |
           set -euo pipefail
-
-          if [ "$REGION" = "all" ]; then
-            if [ -n "$FB_VER" ] || [ -n "$DAO_VER" ]; then
-              echo "flatbuffers_version and dao_version require region=arona or region=plana" >&2
-              exit 1
-            fi
-            go get -u \
-              github.com/arisu-archive/arona-flatbuffers@latest \
-              github.com/arisu-archive/plana-flatbuffers@latest \
-              github.com/arisu-archive/arona-dao@latest \
-              github.com/arisu-archive/plana-dao@latest
-            BRANCH="chore/bump-flatbuffers"
-            TITLE="chore(dep): bump flatbuffers and dao dependencies to latest"
-          else
-            [[ "$REGION" =~ ^(arona|plana)$ ]] || { echo "Invalid region: $REGION" >&2; exit 1; }
-            if [ -z "$FB_VER" ] && [ -z "$DAO_VER" ]; then
-              echo "At least one of flatbuffers_version or dao_version is required when region != all" >&2
-              exit 1
-            fi
-            targets=()
-            if [ -n "$FB_VER" ]; then
-              [[ "$FB_VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid flatbuffers_version: $FB_VER" >&2; exit 1; }
-              targets+=("github.com/arisu-archive/${REGION}-flatbuffers@${FB_VER}")
-            fi
-            if [ -n "$DAO_VER" ]; then
-              [[ "$DAO_VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid dao_version: $DAO_VER" >&2; exit 1; }
-              targets+=("github.com/arisu-archive/${REGION}-dao@${DAO_VER}")
-            fi
-
-            if [ -n "$FB_VER" ] && [ -n "$DAO_VER" ]; then
-              BRANCH="chore/bump-${REGION}-deps-${FB_VER}-${DAO_VER}"
-              TITLE="chore(dep): bump ${REGION}-flatbuffers to ${FB_VER} and ${REGION}-dao to ${DAO_VER}"
-            elif [ -n "$FB_VER" ]; then
-              BRANCH="chore/bump-${REGION}-flatbuffers-${FB_VER}"
-              TITLE="chore(dep): bump ${REGION}-flatbuffers to ${FB_VER}"
-            else
-              BRANCH="chore/bump-${REGION}-dao-${DAO_VER}"
-              TITLE="chore(dep): bump ${REGION}-dao to ${DAO_VER}"
-            fi
-
-            go get "${targets[@]}"
-          fi
-
+          go get -u \
+            github.com/arisu-archive/arona-flatbuffers@latest \
+            github.com/arisu-archive/plana-flatbuffers@latest \
+            github.com/arisu-archive/arona-dao@latest \
+            github.com/arisu-archive/plana-dao@latest
           go mod tidy
 
-          if [ -n "$FB_VER" ]; then
-            ACTUAL_FB="$(go list -m -f '{{.Version}}' "github.com/arisu-archive/${REGION}-flatbuffers")"
-            if [ "$ACTUAL_FB" != "$FB_VER" ]; then
-              echo "Expected ${REGION}-flatbuffers ${FB_VER}, resolved ${ACTUAL_FB}" >&2
-              exit 1
-            fi
-          fi
-          if [ -n "$DAO_VER" ]; then
-            ACTUAL_DAO="$(go list -m -f '{{.Version}}' "github.com/arisu-archive/${REGION}-dao")"
-            if [ "$ACTUAL_DAO" != "$DAO_VER" ]; then
-              echo "Expected ${REGION}-dao ${DAO_VER}, resolved ${ACTUAL_DAO}" >&2
-              exit 1
-            fi
-          fi
-
-          if git diff --quiet go.mod go.sum; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
+          changes=$(git diff --name-only -- go.mod go.sum)
+          if [[ -n "$changes" ]]; then
+            echo "changed=true"
           else
-            {
-              echo "changed=true"
-              echo "branch=$BRANCH"
-              echo "title=$TITLE"
-            } >> "$GITHUB_OUTPUT"
-          fi
+            echo "changed=false"
+          fi >> "$GITHUB_OUTPUT"
       - name: Create PR GitHub App token
         id: app-token
         if: steps.bump.outputs.changed == 'true'
@@ -125,9 +51,9 @@ jobs:
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ steps.app-token.outputs.token }}
-          branch: ${{ steps.bump.outputs.branch }}
+          branch: chore/bump-flatbuffers
           base: master
-          commit-message: ${{ steps.bump.outputs.title }}
-          title: ${{ steps.bump.outputs.title }}
+          commit-message: "chore(dep): bump flatbuffers and dao dependencies to latest"
+          title: "chore(dep): bump flatbuffers and dao dependencies to latest"
           body: "Triggered by `${{ github.event_name }}` — [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
           delete-branch: true
