@@ -5,19 +5,13 @@
 1. Install **Go >= 1.25** with a working C compiler (`CGO_ENABLED=1` is required for `go-sqlcipher/v4`).
    - `go.mod` declares `go 1.25.0` for downstream compatibility and `toolchain go1.27.5` for development and CI tooling.
 2. Install [Task](https://taskfile.dev/) (`v3.55.0` is used in CI).
-3. Configure `GOPRIVATE` for the DAO modules:
-
-   ```sh
-   export GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
-   ```
-
-4. Inspect active Go, Task, and a subset of tool versions (`golangci-lint`, `lefthook`, `actionlint`, `editorconfig-checker`, and `pinact`, which may report `unknown` under `go run`; `govulncheck` and `gitleaks` are not checked by `task doctor` — see `Taskfile.yml` for all 7 pinned tool versions):
+3. Run `task doctor` to check Go, Task and a subset of the tools pinned in `Taskfile.yml`. The version of `pinact` may appear as `unknown` under `go run`.
 
    ```sh
    task doctor
    ```
 
-5. Install Lefthook Git hooks:
+4. Install Lefthook Git hooks:
 
    ```sh
    task hooks:install
@@ -33,6 +27,7 @@ task lint GOLANGCI_LINT=golangci-lint
 
 | Command | Purpose |
 |---|---|
+| `task build` | Compile every package with `CGO_ENABLED=1` |
 | `task fmt` / `task fmt:check` | Format Go files (`gci` + `gofumpt` + `goimports`) or verify formatting without editing |
 | `task tidy` / `task mod:check` | Reconcile `go.mod`/`go.sum`, or run `go mod verify` + `go mod tidy -diff` |
 | `task lint` | Verify `.golangci.yml` and run linters on default and `integration` builds |
@@ -42,18 +37,16 @@ task lint GOLANGCI_LINT=golangci-lint
 | `task quality` | Run all non-test verification checks (build, vet, fmt, lint, mod, hooks, editorconfig, actions, secrets) |
 | `task ci` (or `task check`) | Run `task quality` followed by `task test:race` |
 | `task vulncheck` | Run `govulncheck -test ./...` against reachable packages |
-| `task build:bin` | Build `./tmp/bin/asset-dumper` with `CGO_ENABLED=1` |
 
-Familiar `Makefile` targets (`make tidy`, `make test`, `make audit`, `make build`, `make run`, `make production/build`) remain available as thin wrappers over `Taskfile.yml`. `make prepare` only creates `./tmp/bin` and does not modify global `go env`.
+To build the CLI binary directly, run `CGO_ENABLED=1 go build -o assets-dumper .`.
 
 ## Before opening a pull request
 
 1. **Preserve Go 1.25 compatibility**: Keep `go 1.25.0` in `go.mod` and avoid Go 1.26/1.27-only language syntax or standard library additions unless downstream consumers are updated in coordination.
 2. **Preserve CLI and SDK boundaries**: Keep the root `main.go` entrypoint, `stdout`/`stderr` separation, and immutable `pkg/*` SDK APIs intact. Do not mutate global `slog.Default()`; within in-repo CLI code pass per-invocation loggers through `internal/logging.WithLogger` so external `pkg/*` callers continue using their own `slog.Default()`.
 3. **Keep tool versions and workflow pins aligned**: Pin tool versions only in `Taskfile.yml`, keep `Taskfile.yml` commands working across Linux, macOS, and Windows, and pin every GitHub Action to a full commit SHA with a matching version comment (`task actions:pin:check`).
-4. **Preserve required CI check names**: Downstream automation relies on `Run Tests` and `Code Quality` in `.github/workflows/ci.yml`.
-5. **Run local verification**: Run `task ci` (and `task vulncheck` when online) before opening a pull request.
-6. **Follow Conventional Commits**: Use messages such as `feat(cli): ...`, `fix(packer): ...`, `docs: ...`, or `ci: ...`.
+4. **Run local verification** with `task ci` and, when online, `task vulncheck`. GitHub Actions runs `task ci` on Linux and Windows, plus a separate `vulncheck` job on Linux.
+5. **Follow Conventional Commits** with messages such as `feat(cli): ...`, `fix(packer): ...`, `docs: ...`, or `ci: ...`.
 
 ## Git hooks
 
@@ -74,7 +67,7 @@ Familiar `Makefile` targets (`make tidy`, `make test`, `make audit`, `make build
 ### Manual release PR workflow and first-release checklist
 
 - **Keep the PR open while publishing is deferred**: Re-running `.github/workflows/release-please.yml` updates the existing open release PR in place. Do not merge the release PR until publishing a Git tag is explicitly authorized.
-- **Verify CLI `--version` matches `.release-please-manifest.json` before every merge**: Check out the release PR branch, run `make build && ./tmp/bin/asset-dumper --version`, and compare the printed version with the `"."` entry in `.release-please-manifest.json`. If they differ, update `const Version` in `main.go` in that release PR, rebuild with `make build`, and confirm `./tmp/bin/asset-dumper --version` matches `.release-please-manifest.json` before merging.
+- **Verify CLI `--version` matches `.release-please-manifest.json` before every merge**: Check out the release PR branch, run `CGO_ENABLED=1 go build -o assets-dumper . && ./assets-dumper --version`, and compare the printed version with the `"."` entry in `.release-please-manifest.json`. If they differ, update `const Version` in `main.go` in that release PR, rebuild with `CGO_ENABLED=1 go build -o assets-dumper .`, and confirm `./assets-dumper --version` matches `.release-please-manifest.json` before merging.
 - **Check CI on token-created PRs**: Because `.github/workflows/release-please.yml` uses the repository's built-in `secrets.GITHUB_TOKEN`, PRs it opens or updates may not automatically trigger GitHub Actions checks. Maintainers must check whether CI needs to be approved or triggered on the PR before merging.
 - **First release PR `CHANGELOG.md` cleanup**: Because the repository currently has no Git tags, review the first generated release PR's `CHANGELOG.md` diff before merging and clean up:
   1. Any invalid compare link referencing a non-existent `v0.0.1` tag (for example `compare/v0.0.1...v0.1.0`).

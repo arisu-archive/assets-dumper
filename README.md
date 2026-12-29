@@ -40,24 +40,13 @@
 ### Prerequisites
 
 - **Go >= 1.25** with a working C compiler (`CGO_ENABLED=1` is required for `go-sqlcipher/v4`; `go.mod` pins `toolchain go1.27.5` for local and CI tools)
-- **[Task](https://taskfile.dev/)** (optional for `go build`; required for `task` and `make` development commands)
-- Configure `GOPRIVATE` for `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao`
+- **[Task](https://taskfile.dev/)** (optional for `go build`; required for `task` development commands)
 
 ### Build from Source
 
-Configure `GOPRIVATE` for the two DAO modules before building or running:
+From the repository root, build the CLI. Go downloads the public dependencies automatically.
 
 ```bash
-export GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
-
-# Optional on a clean clone after updating module pins before tidying
-go mod download \
-  github.com/arisu-archive/memorypack-go/v2 \
-  github.com/arisu-archive/plana-flatbuffers \
-  github.com/arisu-archive/arona-flatbuffers \
-  github.com/arisu-archive/plana-dao \
-  github.com/arisu-archive/arona-dao
-
 CGO_ENABLED=1 go build -o assets-dumper .
 ```
 
@@ -392,8 +381,6 @@ internal/:
 Install [Go](https://go.dev/) and [Task](https://taskfile.dev/). All other repository tools (`golangci-lint`, `lefthook`, `govulncheck`, `actionlint`, `gitleaks`, `editorconfig-checker`, `pinact`) are pinned once in `Taskfile.yml` and run via `go run ...@version` using `go.mod`'s `toolchain go1.27.5`.
 
 ```bash
-export GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
-
 task doctor              # Print active Go, Task, and a subset of tool versions (pinact may report unknown; see Taskfile.yml for all 7 pinned versions)
 task hooks:install       # Install Lefthook hooks (pre-commit, commit-msg, pre-push, post-merge, post-checkout)
 task fmt                 # Format Go files (gci + gofumpt + goimports)
@@ -404,15 +391,6 @@ task vulncheck           # Run govulncheck against reachable packages
 ```
 
 To use a pre-installed tool binary instead of `go run`, override its variable (for example, `task lint GOLANGCI_LINT=golangci-lint`).
-
-Familiar `Makefile` wrappers remain available and delegate to `Taskfile.yml` without modifying global `go env`:
-
-```bash
-make tidy   # Format code and tidy go.mod / go.sum
-make test   # Run full test suite with -race, -shuffle=on, and cross-package coverage
-make audit  # Run task quality and task vulncheck
-make build  # Build ./tmp/bin/asset-dumper with CGO enabled
-```
 
 > [!NOTE]
 > Automated upstream FlatBuffers and DAO bumps are managed via `.github/workflows/bump.yml`.

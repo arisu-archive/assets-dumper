@@ -1,6 +1,6 @@
 version: '3'
 
-# Tool versions are pinned here only; CI, Makefile, and hooks call these tasks
+# Tool versions are pinned here only; CI and hooks call these tasks
 # so local runs and CI stay aligned. Each tool runs via `go run ...@version`
 # with the Go toolchain declared in go.mod (override via
 # `task <target> GOLANGCI_LINT=golangci-lint`).
@@ -13,10 +13,6 @@ vars:
   EDITORCONFIG_CHECKER_VERSION: v3.11.3
   PINACT_VERSION: v3.10.1
   MAX_STAGED_FILE_BYTES: '1048576'
-
-  MAIN_PACKAGE_PATH: ./main.go
-  TMP_DIR: ./tmp
-  BINARY_NAME: asset-dumper
 
   GOMODCACHE:
     sh: go env GOMODCACHE
@@ -53,16 +49,6 @@ tasks:
     desc: Compile every package with CGO enabled for SQLCipher
     cmds:
       - CGO_ENABLED=1 go build ./...
-
-  build:bin:
-    desc: Build the CLI binary with CGO enabled for SQLCipher
-    cmds:
-      - CGO_ENABLED=1 go build -o "{{.TMP_DIR}}/bin/{{.BINARY_NAME}}" "{{.MAIN_PACKAGE_PATH}}"
-
-  build:production:
-    desc: Build the Linux amd64 production binary with CGO enabled for SQLCipher
-    cmds:
-      - CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "{{.TMP_DIR}}/bin/linux_amd64/{{.BINARY_NAME}}" "{{.MAIN_PACKAGE_PATH}}"
 
   tidy:
     desc: Reconcile go.mod and go.sum with the imports in the tree

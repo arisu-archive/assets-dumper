@@ -55,18 +55,16 @@ Internal packages separate protocol access, atomic filesystem writes, ZIP verifi
 `Taskfile.yml` is the single source of truth for repository tool versions (`golangci-lint`, `lefthook`, `govulncheck`, `actionlint`, `gitleaks`, `editorconfig-checker`, `pinact`) invoked via cache-first `go run ...@version` under `go.mod`'s `toolchain go1.27.5`.
 
 ```text
-Developer / Lefthook / Makefile / GitHub Actions ──► Taskfile.yml ──► build, fmt, lint, vet, test
+Developer / Lefthook / GitHub Actions ──► Taskfile.yml ──► build, fmt, lint, vet, test
 
-CI (.github/workflows/ci.yml):
-  Run Tests (ubuntu-latest: task quality + task test:cover + Codecov) ──┐
-  checks-macos (macos-latest: task ci) ─────────────────────────────────┼──► Code Quality (gate)
-  checks-windows (windows-latest: task ci) ─────────────────────────────┤
-  vulncheck (ubuntu-latest: task vulncheck) ────────────────────────────┘
+.github/workflows/ci.yml
+  checks (ubuntu-latest, windows-latest) ──► task ci
+  vulncheck (ubuntu-latest) ───────────────► task vulncheck
 ```
 
 - **Go version split**: `go.mod` preserves `go 1.25.0` so downstream workflows pinned to Go 1.26 (`GOTOOLCHAIN=local`) can still install the root package, while `toolchain go1.27.5` drives local and CI tooling.
-- **Native CGO vs cross-platform vet**: `task vet:cross` explicitly runs `GOOS=windows CGO_ENABLED=0 go vet ./...` to catch platform-specific compilation issues on non-Windows hosts, while native `Run Tests`, `checks-macos`, and `checks-windows` jobs exercise real `CGO_ENABLED=1` SQLCipher builds with `-race -shuffle=on`.
+- **Platform checks** run on pull requests and pushes to `master`. Each matrix job runs `task ci`, including a Windows cross-vet with CGO disabled and native SQLCipher tests with CGO and the race detector enabled. A failure on one platform leaves the other jobs running.
 - **Workflow permission boundaries**:
-  - `.github/workflows/ci.yml` uses a read-only GitHub App token scoped only to `plana-dao` and `arona-dao` during `go mod download` (never passed to test execution), preserves the `Run Tests` and `Code Quality` check names, and uploads cross-package coverage (`-coverpkg=./...`) once from Linux.
+  - `.github/workflows/ci.yml` grants read access to repository contents. Go resolves public modules during the build. The matrix passes `GITHUB_TOKEN` to `task ci` so `pinact` can verify action versions.
   - `.github/workflows/bump.yml` handles `repository_dispatch` (`bump-flatbuffers`) and manual `workflow_dispatch` bumps for upstream FlatBuffers and DAO modules, minting a write-scoped PR token only when `go.mod` or `go.sum` actually changed.
   - `.github/workflows/release-please.yml` is manual-only (`workflow_dispatch`), targets `master`, uses `secrets.GITHUB_TOKEN`, and sets `skip-github-release: true` so no Git tags or GitHub Releases are created automatically while downstream consumers install `@latest`.

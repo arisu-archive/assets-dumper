@@ -8,7 +8,7 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
-[{*.go,Makefile,go.mod,go.sum}]
+[{*.go,go.mod,go.sum}]
 indent_style = tab
 
 [*.{yml,yaml,json}]
