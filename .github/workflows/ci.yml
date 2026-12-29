@@ -79,7 +79,6 @@ jobs:
           GOPRIVATE: github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
         run: |
           make prepare
-          make mocks
 
       - name: Run tests
         env:
@@ -165,7 +164,6 @@ jobs:
           GOPRIVATE: github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
         run: |
           make prepare
-          make mocks
           make tidy
 
       - name: Run linter

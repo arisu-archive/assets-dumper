@@ -1,6 +1,7 @@
 package extractor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,159 +10,159 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/arisu-archive/assets-dumper/pkg/decryption"
+	"github.com/arisu-archive/assets-dumper/internal/battle"
+	"github.com/arisu-archive/assets-dumper/internal/exceldb"
+	"github.com/arisu-archive/assets-dumper/internal/rawdata"
 	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
 )
 
+// Client extracts decrypted assets from downloaded Blue Archive bundles and databases.
 type Client interface {
 	Extract(ctx context.Context, inputPath, outputPath string) error
 }
 
-// Option is a functional option for the extractor client.
+// Option configures an extractor Client.
 type Option func(*client)
 
 // WithKey sets the SQLCipher database key for encrypted database extraction.
 func WithKey(key []byte) Option {
 	return func(c *client) {
-		c.key = key
+		c.key = bytes.Clone(key)
 	}
 }
 
-// WithCatalog enables catalog-driven streaming raw extraction using parsed TableCatalog archives.
+// WithCatalog enables catalog-driven streaming rawdata extraction using parsed TableCatalog archives.
 func WithCatalog(archives []resourceapi.Archive) Option {
 	return func(c *client) {
 		c.hasCatalog = true
-		c.catalog = cloneArchives(archives)
+		c.catalog = resourceapi.CloneArchives(archives)
 	}
 }
 
 type client struct {
 	server     resourceapi.Server
-	decryptor  decryption.Client
 	key        []byte
 	hasCatalog bool
 	catalog    []resourceapi.Archive
 }
 
+// New constructs an extractor Client for server with the given options.
 func New(server resourceapi.Server, opts ...Option) Client {
-	return NewWithDecryptor(server, decryption.New(server), opts...)
-}
-
-func NewWithDecryptor(server resourceapi.Server, d decryption.Client, opts ...Option) Client {
-	c := &client{
-		server:    server,
-		decryptor: d,
-	}
+	c := &client{server: server}
 	for _, opt := range opts {
-		opt(c)
+		if opt != nil {
+			opt(c)
+		}
 	}
 	return c
 }
 
 func (c *client) Extract(ctx context.Context, inputPath, outputPath string) error {
+	if !c.server.IsValid() {
+		return fmt.Errorf("%w: %s", resourceapi.ErrInvalidServer, c.server)
+	}
 	if c.hasCatalog && len(c.key) > 0 {
 		return ErrConflictingCatalogAndKey
 	}
 	if c.hasCatalog {
-		return c.extractRawWithCatalog(ctx, inputPath, outputPath)
+		err := rawdata.Extract(ctx, rawdata.ExtractConfig{
+			Server:    c.server,
+			Catalog:   c.catalog,
+			InputPath: inputPath,
+			OutputDir: outputPath,
+		})
+		if err != nil {
+			return fmt.Errorf("extract rawdata: %w", err)
+		}
+		return nil
 	}
 	return c.extractLegacy(ctx, inputPath, outputPath)
 }
 
 func (c *client) extractLegacy(ctx context.Context, inputPath, outputPath string) error {
-	files, isDir, err := getFiles(inputPath)
+	files, isDir, err := collectFiles(inputPath)
 	if err != nil {
-		return fmt.Errorf("failed to get files: %w", err)
+		return fmt.Errorf("collect input files: %w", err)
 	}
 
-	// Process each file based on exact basename or file extension.
 	for _, file := range files {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return fmt.Errorf("extraction canceled: %w", ctxErr)
 		}
-		ext := c.getExtractor(file)
-		if ext == nil {
-			slog.WarnContext(
-				ctx,
-				"failed to get extractor. skipping file",
-				"file", file,
-			)
-			continue
+		if err = c.extractFile(ctx, file, outputPath, isDir); err != nil {
+			return err
 		}
+	}
+	return nil
+}
 
-		// Extract the file to the output path.
-		result, extractErr := ext(ctx, file)
-		if extractErr != nil {
-			if isDir && errors.Is(extractErr, ErrNestedPatchPack) {
+func (c *client) extractFile(ctx context.Context, file, outputPath string, isDir bool) error {
+	if battle.IsBattleDB(file) {
+		err := battle.Extract(ctx, battle.ExtractConfig{
+			Server:    c.server,
+			InputPath: file,
+			OutputDir: outputPath,
+			Key:       c.key,
+		})
+		if err != nil {
+			return fmt.Errorf("extract battle database %q: %w", filepath.Base(file), err)
+		}
+		return nil
+	}
+
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".zip":
+		err := extractZip(ctx, c.server, file, outputPath)
+		if err != nil {
+			if isDir && errors.Is(err, ErrNestedPatchPack) {
 				slog.WarnContext(
 					ctx,
 					"skipping nested TablePatchPack; rerun with --catalog to extract rawdata",
 					"file", file,
 				)
-				continue
+				return nil
 			}
-			return fmt.Errorf("failed to extract file: %w", extractErr)
+			return fmt.Errorf("extract zip %q: %w", filepath.Base(file), err)
 		}
-		// Wrap the result with the decryption reader.
-		saveErr := result.WithDecryptor(c.decryptor).Save(ctx, outputPath)
-		closeErr := result.Close()
-		if saveErr != nil {
-			if closeErr != nil {
-				return fmt.Errorf("failed to save file: %w (close: %w)", saveErr, closeErr)
-			}
-			return fmt.Errorf("failed to save file: %w", saveErr)
+		return nil
+	case ".db":
+		err := exceldb.Extract(ctx, exceldb.ExtractConfig{
+			Server:    c.server,
+			InputPath: file,
+			OutputDir: outputPath,
+			Key:       c.key,
+		})
+		if err != nil {
+			return fmt.Errorf("extract excel database %q: %w", filepath.Base(file), err)
 		}
-		if closeErr != nil {
-			return fmt.Errorf("failed to close file: %w", closeErr)
-		}
+		return nil
+	default:
+		slog.WarnContext(ctx, "unsupported file format; skipping file", "file", file)
+		return nil
 	}
-
-	return nil
 }
 
-// getExtractor returns the appropriate extractor for the given file path.
-// Battle databases are routed by exact basename before general extension lookup.
-func (c *client) getExtractor(filePath string) Extractor {
-	if kind, ok := battleDBKindByPath(filePath); ok {
-		return battleExtractor(c.server, c.key, kind)
-	}
-	format := FileFormat(strings.ToLower(filepath.Ext(filePath)))
-	if len(c.key) > 0 && format == fileFormatSqlite {
-		return sqliteExtractorWithKey(c.server, c.key)
-	}
-	return extractor(c.server, format)
-}
-
-func getFiles(inputPath string) ([]string, bool, error) {
+func collectFiles(inputPath string) ([]string, bool, error) {
 	info, err := os.Stat(inputPath)
 	if err != nil {
-		return nil, false, fmt.Errorf("failed to get stat of %s: %w", inputPath, err)
+		return nil, false, fmt.Errorf("stat %q: %w", inputPath, err)
+	}
+	if !info.IsDir() {
+		return []string{inputPath}, false, nil
 	}
 
-	if info.IsDir() {
-		files, walkErr := getFilesFromDirectory(inputPath)
-		return files, true, walkErr
-	}
-	return []string{inputPath}, false, nil
-}
-
-func getFilesFromDirectory(inputPath string) ([]string, error) {
 	var files []string
-	err := filepath.Walk(inputPath, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
+	walkErr := filepath.Walk(inputPath, func(p string, fi os.FileInfo, wErr error) error {
+		if wErr != nil {
+			return wErr
 		}
-
-		if info.IsDir() {
-			return nil
+		if !fi.IsDir() {
+			files = append(files, p)
 		}
-
-		files = append(files, path)
 		return nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to walk directory %s: %w", inputPath, err)
+	if walkErr != nil {
+		return nil, true, fmt.Errorf("walk directory %q: %w", inputPath, walkErr)
 	}
-
-	return files, nil
+	return files, true, nil
 }

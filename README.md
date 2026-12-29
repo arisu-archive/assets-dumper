@@ -1,53 +1,54 @@
-# 🎮 Assets Dumper
-
 <div align="center">
 
-<picture><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fba.pokeguy.dev%2Fcom.nexon.bluearchive%2Fversion.txt&query=%24&prefix=v&style=for-the-badge&logo=nexon&label=Global&color=0099ff" alt="Nexon BlueArchive Latest Version" style="visibility:visible;max-width:100%;"></picture><picture><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fba.pokeguy.dev%2Fcom.YostarJP.BlueArchive%2Fversion.txt&query=%24&prefix=v&style=for-the-badge&logo=googleplay&label=Yostar&color=7d3cc8" alt="Yostar BlueArchive Latest Version" style="visibility:visible;max-width:100%;"></picture>
+# Assets Dumper
 
-<picture><img src="https://img.shields.io/badge/Go-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go" style="visibility:visible;max-width:100%;"></picture>
+**Inspect, download, extract, and safely repack Blue Archive game assets across Global and Japan servers — as a CLI or Go SDK.**
+
+<p>
+  <a href="https://github.com/arisu-archive/assets-dumper/actions/workflows/ci.yml"><img src="https://github.com/arisu-archive/assets-dumper/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
+  <img src="https://img.shields.io/badge/Go-%E2%89%A51.25-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.25+">
+  <img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fba.pokeguy.dev%2Fcom.nexon.bluearchive%2Fversion.txt&query=%24&prefix=v&style=flat-square&logo=nexon&label=Global&color=0099ff" alt="Nexon Blue Archive Latest Version">
+  <img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fba.pokeguy.dev%2Fcom.YostarJP.BlueArchive%2Fversion.txt&query=%24&prefix=v&style=flat-square&logo=googleplay&label=Yostar&color=7d3cc8" alt="Yostar Blue Archive Latest Version">
+</p>
+
+<p>
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#cli-reference">CLI Reference</a> ·
+  <a href="#modder-round-trip-pack">Packing &amp; Modding</a> ·
+  <a href="#go-sdk">Go SDK</a> ·
+  <a href="#architecture">Architecture</a>
+</p>
 
 </div>
 
-## 🚀 Overview
+---
 
-A powerful CLI tool designed to extract and download game assets from Blue Archive servers. This utility simplifies the process of accessing game resources by downloading and organizing them into a structured format for easier analysis and usage.
+## Highlights
 
-### ✨ Key Features
+- **Immutable Release Resolution** — Resolves a build + patch version once into a concurrency-safe snapshot, with fail-closed active-patch drift protection on Global (Japan pinned `--patch` addresses the immutable CDN root directly).
+- **Verified Atomic Downloads** — Streams MD5 (Global) / CRC32 (Japan) verification and skips verified cached files whenever the manifest declares a non-empty checksum, automatically retries transient failures (429, 5xx, short reads, hash mismatches) up to 3 times, and commits inside an `os.Root`-confined directory.
+- **Metadata-Only Listing (`list`)** — Inspects remote asset paths, sizes, and hashes in deterministic sorted order or `--json` without downloading file bodies.
+- **Legacy & Catalog-Driven Extraction (`extract`)** — Decrypts encrypted table ZIPs, `ExcelDB.db` (streaming per-table JSON), and SQLCipher battle databases, or extracts verified binary `rawdata/` trees via `--catalog`.
+- **Base-Preserving Repacking (`pack`)** — Applies edited JSON tables back onto an original `--base` encrypted ZIP or `ExcelDB.db` with keyless wire-level round-trip safety checks and post-write reopen verification.
+- **Script-Safe Output** — All logs (`-v, --verbose`) and progress bars write exclusively to `stderr` (and progress bars auto-mute when `stderr` is not a TTY), keeping `stdout` strictly machine-readable.
 
-- **📊 Version Checking**: Verify game and patch versions before downloading
-- **📦 Complete Asset & Catalog Dump**: Download game assets and export JSON or raw binary catalogs
-- **⚡ Parallel Atomic Downloads**: Concurrent downloads with hash-based caching and atomic temp-file writes
-- **🔍 Asset Filtering**: Target specific assets using `doublestar` glob patterns
-- **🔐 Decryption & Raw Extraction**: Decrypt legacy tables/SQLCipher battle DBs to JSON, or stream verified binary `rawdata/` via `--catalog`
-- **🌍 Multi-Region Support**: Compatible with both Global (`global`/`gl`) and Japan (`japan`/`jp`) game servers
+---
 
-## 📋 Prerequisites
+## Quick Start
 
-| Tool | Minimum Version |
-|:----:|:---------------:|
-| Go   | ≥ 1.25          |
+### Prerequisites
 
-## ⚙️ Setup Instructions
+- **Go >= 1.25** (with CGO enabled for `go-sqlcipher`)
+- Read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories
 
-### 1. Clone the Repository
+### Build from Source
 
-```bash
-# Clone this repository
-git clone https://github.com/arisu-archive/assets-dumper.git
-cd assets-dumper
-```
-
-### 2. Build or Run Directly
-
-Building from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE` limited to those two modules. Until tagged releases are published upstream, `go.mod` pins prerelease pseudo-versions of the upstream `arisu-archive` commits with verified checksums in `go.sum`; tagged release bumps are handled separately via `.github/workflows/bump.yml`.
-
-On a clean clone whose `go.sum` is missing archive checksums for any `arisu-archive` module (for example after updating a pin before tidying), download those modules explicitly before building:
+Configure `GOPRIVATE` for the two private DAO modules before building or running:
 
 ```bash
-# Configure private module resolution for the two private DAO modules
 export GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
 
-# Optional: populate any missing arisu-archive checksums in go.sum
+# Optional on a clean clone after updating module pins before tidying
 go mod download \
   github.com/arisu-archive/memorypack-go/v2 \
   github.com/arisu-archive/plana-flatbuffers \
@@ -55,199 +56,345 @@ go mod download \
   github.com/arisu-archive/plana-dao \
   github.com/arisu-archive/arona-dao
 
-# Build the tool
-go build -o assets-dumper
-
-# Or run directly with Go
-go run main.go [command] [flags]
+go build -o assets-dumper .
 ```
 
-## 🛠️ Usage Instructions
-
-### Checking Game Version
-
-Verify the current game version before proceeding with asset extraction:
+### First Commands
 
 ```bash
-# Check version (using go run)
-go run main.go version --server global
+# Check latest build and patch version (stdout is strictly "<version>-<patch>")
+./assets-dumper version --server global
 
-# Or with built binary
-./assets-dumper version --server japan
+# List matching assets as JSON without downloading
+./assets-dumper ls -s jp -f 'TableBundles/*.zip' --json
+
+# Download matching assets concurrently with hash verification and retry
+./assets-dumper dl -s global -o ./assets -f '{Catalog/TableBundles/TableCatalog.bytes,Preload/TableBundles/Excel.zip}'
 ```
 
-### Downloading Game Assets
+---
 
-Download assets from a specific game server with optional `doublestar` glob filtering (cached files matching the server hash are skipped automatically, and downloads are committed atomically via temporary files):
+## CLI Reference
+
+Root and persistent flags:
+
+| Flag | Scope | Description |
+|------|-------|-------------|
+| `-v, --verbose` | Persistent (all commands) | Enable debug logging to `stderr` (never writes to `stdout`) |
+| `--version` | Root only (`assets-dumper --version`) | Print the `assets-dumper` CLI version (subcommands use `--version <ver>` for game build selection) |
+
+Supported server values for `-s, --server`: `global`, `gl`, `g`, `japan`, `jp`, `j`.
+
+### `version` (`v`, `ver`)
+
+Prints the latest build and patch version as `<build>-<patch>` on `stdout`.
 
 ```bash
-# Download all assets from global server
-go run main.go download --server global --output ./output
-
-# Download only specific assets using a glob pattern
-go run main.go download --server japan --output ./japan-assets --filter "**/*.png" --max-concurrency 20
+./assets-dumper version --server global
+./assets-dumper v -s jp --without-patch
 ```
 
-#### Downloading Ground & Motion Assets (`TableCatalog` + Rawdata Archives)
+| Flag | Description |
+|------|-------------|
+| `-s, --server <server>` | Target server region (required) |
+| `--without-patch` | Print `<build>-` without querying patch metadata |
 
-To fetch the archives required for catalog-driven `rawdata/` extraction (including `TableCatalog.bytes`):
+### `list` (`ls`)
+
+Lists remote asset metadata sorted by path without downloading any file contents.
 
 ```bash
-# Japan: TableCatalog.bytes, RootMotion, PropRootMotion, and all nested TablePatchPack_*.zip archives
+# Plain sorted paths (one per line)
+./assets-dumper ls -s jp -f 'TableBundles/*.zip'
+
+# Machine-readable JSON array ([] when empty) — suitable for diffing releases
+./assets-dumper list -s global --json > release-a.json
+```
+
+| Flag | Description |
+|------|-------------|
+| `-s, --server <server>` | Target server region (required) |
+| `-f, --filter <glob>` | `doublestar` glob filter (default: `**`) |
+| `--version <ver>` | Optional game build version |
+| `--patch <ver>` | Optional patch version |
+| `--json` | Output sorted JSON array (`path`, `size`, `hash`, and `hash_algorithm` when declared by the manifest) |
+
+### `download` (`d`, `dl`)
+
+Downloads matching assets concurrently, skips existing local files whose size and checksum already match when the manifest declares a non-empty hash, verifies streaming MD5/CRC32 digests when present (and declared sizes), retries transient errors up to 3 times, and commits each file atomically inside the output directory.
+
+```bash
+# Download all assets from Global
+./assets-dumper download --server global --output ./assets
+
+# Download a pinned release with custom concurrency
+./assets-dumper dl -s jp -o ./jp-assets -f '**/*.zip' -c 16 --version VERSION --patch PATCH
+
+# Download archives needed for catalog-driven rawdata extraction (Japan)
 ./assets-dumper dl -s japan -o ./jp-assets \
   -f 'TableBundles/{TableCatalog.bytes,RootMotion.zip,PropRootMotion.zip,TablePatchPack_*.zip}'
 
-# Global: TableCatalog.bytes plus Preload and GameData TableBundles archives
+# Download archives needed for catalog-driven rawdata extraction (Global)
 ./assets-dumper dl -s global -o ./gl-assets \
   -f '{Catalog/TableBundles/TableCatalog.bytes,{Preload,GameData}/TableBundles/*.zip}'
 ```
 
-**Download Parameters:**
+> [!TIP]
+> Replace `VERSION` and `PATCH` with the values returned by `assets-dumper version`. Both progress bars and `-v` logs write to `stderr`; progress bars auto-mute when `stderr` is not a TTY, while `-v` logs continue writing to `stderr`.
+
 | Flag | Description |
 |------|-------------|
-| `-s, --server <server>` | Server to download from (`global`/`gl` or `japan`/`jp`) |
-| `-o, --output <path>` | Path to download assets to |
-| `-f, --filter <glob>` | `doublestar` glob pattern to filter assets (default: `"**"`; invalid patterns return an error) |
-| `-c, --max-concurrency <N>` | Maximum number of concurrent downloads (default: `10`) |
-| `--version <ver>` | Specific game version to download (must be paired with `--patch`) |
-| `--patch <ver>` | Specific patch version to download (must be paired with `--version`) |
-| `-v, --verbose` | Enable verbose logging |
+| `-s, --server <server>` | Target server region (required) |
+| `-o, --output <path>` | Output directory (required) |
+| `-f, --filter <glob>` | `doublestar` glob filter (default: `**`) |
+| `-c, --max-concurrency <N>` | Maximum concurrent downloads (default: `10`; must be `> 0`) |
+| `--version <ver>` | Pinned game build version (must be paired with `--patch`) |
+| `--patch <ver>` | Pinned patch version (must be paired with `--version`) |
 
-### Retrieving Catalogs
+### `catalog` (`c`)
 
-Dump the parsed table, media, and bundle catalogs for a server:
+Downloads and atomically writes `TableBundles.json`, `MediaResources.json`, and `BundleDownloadInfo.json` (or raw `BundleDownloadInfo.bytes` when Global serves binary `catalog_Android.bytes`).
 
 ```bash
-# Export catalogs for Global or Japan
 ./assets-dumper catalog --server global --output ./catalogs
-./assets-dumper c -s jp -o ./catalogs --version 1.76.488433
+./assets-dumper c -s jp -o ./catalogs --version VERSION
 ```
 
-`TableBundles.json` and `MediaResources.json` are written as JSON. `BundleDownloadInfo` is written as `BundleDownloadInfo.json` when served as JSON, or written verbatim as `BundleDownloadInfo.bytes` (after size and MD5 verification) when the Global manifest declares binary `catalog_Android.bytes`.
-
-**Catalog Parameters:**
 | Flag | Description |
 |------|-------------|
-| `-s, --server <server>` | Server to retrieve catalogs from (`global`/`gl` or `japan`/`jp`) |
-| `-o, --output <path>` | Directory to write catalog files to |
-| `--version, --ver <ver>` | Optional game version override |
+| `-s, --server <server>` | Target server region (required) |
+| `-o, --output <path>` | Output directory (required) |
+| `--version, --ver <ver>` | Optional game build version override |
 
-### Extracting Encrypted Assets & Battle Databases
+### `extract` (`x`)
 
-Without `--catalog`, `extract` (`x`) runs in legacy mode: it extracts encrypted `.zip` archives (`Battle.zip`, `Excel.zip`, `Module.zip`, `ConquestMap.zip`, `HexaMap.zip`), `ExcelDB.db`, and standalone SQLCipher battle databases (`LogicEffectDataDBSchema.db`, `LevelSkillDataDBSchema.db`, `SkillVisualEffectDataDBSchema.db`) into deterministic JSON files (preserving the existing `Battle.zip` layout where `Battle/obstacledata.json` remains raw binary and JSON consumers should read `Battle/obstacledata_memorypack.json`):
+Supports two mutually exclusive modes:
 
-```bash
-# Recommended: pass the base64-encoded SQLCipher key via stdin (avoids exposing keys on argv)
-printf '%s\n' "$SQLCIPHER_KEY_B64" | ./assets-dumper extract --server japan --input ./TableBundles --output ./extracted --key-stdin
-
-# Backward-compatible flag form (mutually exclusive with --key-stdin)
-./assets-dumper x -s global -i ./Preload/TableBundles/LogicEffectDataDBSchema.db -o ./extracted -k "$SQLCIPHER_KEY_B64"
-```
-
-In legacy mode without `--catalog`:
-- Directory inputs skip nested `TablePatchPack_*.zip` archives with a warning prompting you to rerun with `--catalog`.
-- Passing a nested `TablePatchPack_*.zip` file directly as `-i` fails with an error instructing you to supply `--catalog`.
-
-### Extracting Raw Ground & Motion Binaries (`--catalog`)
-
-Pass `--catalog` pointing to the server-matching `TableCatalog.bytes` to enable streaming raw binary extraction. This mode reads archive names and `Includes` paths (plus Japan outer/inner archive sizes and CRC32 checksums, and any nonzero Global archive CRCs) from `TableCatalog.bytes`, derives ZipCrypto passwords from the catalog's exact-case archive names (even when outer `TablePatchPack` entries are lowercased), and writes a uniform cross-region `rawdata/` tree. Because Global 4-field `TableBundle` records omit archive size and currently store `Crc: 0`, fresh Global `dl` runs verify HTTP status and known response `Content-Length`, repeat `dl` runs compare cached files against manifest MD5, and Global `x` verifies per-member ZIP sizes and CRC32 plus any nonzero archive CRC—keep `TableCatalog.bytes` and the `.zip` archives from the same download:
+1. **Legacy mode (without `--catalog`)**: extracts encrypted table `.zip` archives (`Battle.zip`, `Excel.zip`, `Module.zip`, `ConquestMap.zip`, `HexaMap.zip`), `ExcelDB.db` (streamed per table), and standalone SQLCipher battle databases (`LogicEffectDataDBSchema.db`, `LevelSkillDataDBSchema.db`, `SkillVisualEffectDataDBSchema.db`) to JSON.
+2. **Catalog rawdata mode (`--catalog`)**: streams verified binary ground and motion assets into a uniform cross-region `rawdata/` layout.
 
 ```bash
-# Japan: extract nested TablePatchPack_*.zip, RootMotion.zip, and PropRootMotion.zip
+# Recommended: pass your base64-encoded SQLCipher key via stdin
+printf '%s\n' "$SQLCIPHER_KEY_B64" | ./assets-dumper extract -s japan -i ./TableBundles -o ./extracted --key-stdin
+
+# Extract rawdata/ binaries using TableCatalog.bytes (Japan)
 ./assets-dumper x -s japan -i ./jp-assets/TableBundles -o ./jp-raw \
   --catalog ./jp-assets/TableBundles/TableCatalog.bytes
 
-# Global: extract standalone Preload/GameData TableBundles into the same rawdata/ layout
+# Extract rawdata/ binaries using TableCatalog.bytes (Global)
 ./assets-dumper x -s global -i ./gl-assets -o ./gl-raw \
-  --catalog ./gl-assets/Catalog/TableBundles/TableCatalog.bytes
-
-# Single-file extraction also works with --catalog
-./assets-dumper x -s global -i ./gl-assets/GameData/TableBundles/hod.zip -o ./gl-raw \
   --catalog ./gl-assets/Catalog/TableBundles/TableCatalog.bytes
 ```
 
-**Output `rawdata/` Layout:**
+| Flag | Description |
+|------|-------------|
+| `-s, --server <server>` | Server schema set (required) |
+| `-i, --input <path>` | Input file or directory (required) |
+| `-o, --output <path>` | Output directory (required) |
+| `-k, --key <base64>` | Base64-encoded SQLCipher key (mutually exclusive with `--key-stdin` and `--catalog`) |
+| `--key-stdin` | Read a single base64-encoded SQLCipher key line from `stdin` (mutually exclusive with `-k` and `--catalog`) |
+| `--catalog <path>` | Path to `TableCatalog.bytes` for streaming `rawdata/` extraction (mutually exclusive with `-k` and `--key-stdin`) |
+
+<details>
+<summary>Catalog rawdata/ output layout and archive integrity guarantees</summary>
 
 ```text
 output/
 └── rawdata/
     ├── ground/
-    │   ├── grid/           # GroundGridFlat FlatBuffers (.bytes, unencrypted)
-    │   ├── nodelayer/      # GroundNodeLayerFlat FlatBuffers (*_nodelayer.bytes, unencrypted)
+    │   ├── grid/           # GroundGridFlat FlatBuffers (.bytes)
+    │   ├── nodelayer/      # GroundNodeLayerFlat FlatBuffers (*_nodelayer.bytes)
     │   └── stage/
-    │       └── bytes/      # MemoryPack StageSaveData (.bytes) and raw Unity YAML lighting files (.wlt)
-    ├── rootmotion/         # RootMotionFlat FlatBuffers (.bytes, unencrypted)
-    └── proprootmotion/     # PropRootMotionFlat FlatBuffers (.bytes, unencrypted)
+    │       └── bytes/      # MemoryPack StageSaveData (.bytes) and raw Unity YAML (.wlt)
+    ├── rootmotion/         # RootMotionFlat FlatBuffers (.bytes)
+    └── proprootmotion/     # PropRootMotionFlat FlatBuffers (.bytes)
 ```
 
-> [!NOTE]
-> - Companion files under `rawdata/ground/stage/bytes/` such as `.wlt` lighting assets are preserved verbatim with their original filenames and extensions.
-> - `rawdata/ground/module` (`Module.zip`) is intentionally excluded from `--catalog` raw extraction and remains handled by legacy extraction without `--catalog`.
-> - `--catalog` is mutually exclusive with `-k, --key` and `--key-stdin`.
+- `rawdata/ground/module` (`Module.zip`) stays in legacy extraction mode without `--catalog`.
+- Directory legacy runs skip nested `TablePatchPack_*.zip` archives with a warning; passing one directly without `--catalog` fails with an error instructing you to pass `--catalog`.
+- Every ZIP entry is verified for uncompressed byte length and CRC32 (plus no trailing DEFLATE bytes on encrypted entries and plain entries without data descriptors).
+- All writes are confined to the output directory with `os.Root`, checked for case-insensitive path collisions, and committed atomically via temporary files.
 
-**Extract Parameters:**
-| Flag | Description |
-|------|-------------|
-| `-s, --server <server>` | Server schema set (`global`/`gl` or `japan`/`jp`) |
-| `-i, --input <path>` | Input file or directory containing encrypted assets |
-| `-o, --output <path>` | Output directory for extracted files |
-| `-k, --key <base64>` | Base64-encoded SQLCipher key (mutually exclusive with `--key-stdin` and `--catalog`) |
-| `--key-stdin` | Read a single base64-encoded SQLCipher key line from stdin (mutually exclusive with `--key` and `--catalog`) |
-| `--catalog <path>` | Path to `TableCatalog.bytes` for streaming `rawdata/` binary extraction (mutually exclusive with `--key` and `--key-stdin`) |
-
-### Archive Integrity & Safety Checks
-
-Both legacy and `--catalog` extraction enforce strict archive and filesystem integrity checks:
-
-- **Full ZIP verification**: Every encrypted and plain ZIP entry is verified for uncompressed byte length and CRC32 checksum; encrypted DEFLATE entries and plain entries without data descriptors also verify that no trailing compressed bytes remain after DEFLATE EOF (plain entries with data descriptors rely on `archive/zip` data-descriptor CRC32 verification). In `--catalog` mode, unexpected or missing archive entries fail immediately; outer and inner archive sizes and CRC32 checksums are enforced against `TableCatalog.bytes` for Japan (and for any nonzero Global `Crc` entries). For Global archives with omitted size/`Crc: 0`, fresh `dl` runs verify HTTP status and known response length, repeat `dl` runs compare cached files against manifest MD5, and `x` verifies per-member ZIP sizes and CRC32 (use `TableCatalog.bytes` and ZIPs from the same download).
-- **Fail closed on corruption**: Corrupt or truncated encrypted ZIP archives fail with a non-zero exit code instead of silently writing partial JSON or dropping tables.
-- **Confined atomic writes**: Extracted outputs are restricted to the target output directory via `os.Root` (blocking path traversal and symlink escapes), checked for case-insensitive destination collisions (across all matched targets in `--catalog` mode, and per archive in legacy mode), and written to temporary files before atomic rename so failed runs do not leave half-written files behind.
-
-> **Note on private DAO modules:** Building `assets-dumper` from source requires read access to the private `github.com/arisu-archive/plana-dao` and `github.com/arisu-archive/arona-dao` repositories with `GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao`.
-
-## 🔍 How It Works
-
-1. **Version Check**: First checks the current game version on the selected server
-2. **Resource Discovery**: Identifies all available assets on the server
-3. **Filtering**: Applies the specified glob pattern to select desired assets
-4. **Parallel Download**: Downloads selected assets using concurrent workers
-5. **Storage**: Saves all downloaded assets to the specified output directory, preserving path structure
-
-## 📈 Roadmap
-
-- [x] Check game versions (Global/Japan)
-- [x] Download assets with filtering
-- [x] Parallel downloading
-- [x] Resource caching for faster re-downloads
-- [x] Automatic version tracking
-- [ ] Improved asset decryption
-
-## 🤝 Contributing
-
-Contributions are welcome! Here's how you can help:
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-## 📜 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## ⚠️ Disclaimer
-
-This tool is intended for legitimate research and analysis purposes only. Always ensure you comply with the terms of service of any game you analyze and all relevant laws and regulations.
-
-## 📬 Contact & Support
-
-- Create an [Issue](https://github.com/arisu-archive/assets-dumper/issues) for bug reports or feature requests
-- Star ⭐ the repo if you find it useful
-- Follow for updates on new features and improvements
+</details>
 
 ---
 
-<div align="center">
-<strong>Built with ❤️ for the Blue Archive community</strong>
-</div>
+## Modder Round-Trip (`pack`)
+
+`pack` (`p`) applies edited JSON tables back onto a staged copy of an original `--base` encrypted ZIP (such as `Excel.zip`) or `ExcelDB.db`, preserving every unmodified archive entry, raw schema-less binary entry, SQLite schema, index, and primary-key column byte-for-byte.
+
+```bash
+# 1. Extract an encrypted table archive
+./assets-dumper x -s jp -i ./base/Excel.zip -o ./work
+
+# 2. Edit one or more JSON files under ./work/Excel/
+
+# 3. Pack back into a new output directory using the exact same archive filename
+./assets-dumper pack -s jp -b ./base/Excel.zip -i ./work/Excel -o ./out/Excel.zip --json
+
+# Packing an encrypted ExcelDB.db (pass your base64 SQLCipher key via stdin)
+printf '%s\n' "$SQLCIPHER_KEY_B64" | ./assets-dumper p -s global \
+  -b ./base/ExcelDB.db -i ./edited-tables -o ./out/ExcelDB.db --key-stdin --json
+```
+
+| Flag | Description |
+|------|-------------|
+| `-s, --server <server>` | Server schema set (required) |
+| `-b, --base <path>` | Original base `.zip` or `ExcelDB.db` file (required) |
+| `-i, --input <path>` | Edited JSON file or directory (required) |
+| `-o, --output <path>` | Output file path (required; for encrypted `.zip`, basename must match `--base`) |
+| `-k, --key <base64>` | Base64-encoded SQLCipher key for encrypted `ExcelDB.db` (mutually exclusive with `--key-stdin`) |
+| `--key-stdin` | Read a single base64-encoded SQLCipher key line from `stdin` (mutually exclusive with `-k`) |
+| `--json` | Emit `output_path`, `modified`, `unchanged`, `size`, `crc32`, `crc32_hex`, and `md5` as JSON |
+
+### Safety Guarantees & Scope
+
+- **Wire-level round-trip preflight**: Before re-encoding any modified table, `pack` checks that the unmodified base table round-trips cleanly through the FlatBuffers codec without numeric/field drift (blocking tables affected by upstream negative-float or missing-slot codec issues and reporting the exact table and field path instead of silently corrupting values).
+- **Post-write reopen verification**: Staged ZIPs and SQLite databases are reopened and verified before atomic rename. Any validation or packing error prior to commit leaves `--base` and `--output` untouched (note that in-place `--output` paths replace the file upon successful commit, and post-commit `stdout` write errors occur after `--output` is already committed).
+- **Archive basename rule**: Because ZipCrypto passwords are derived from the exact archive basename (for example `Excel.zip`), `--output` for `.zip` bases must keep the same filename (for example `./out/Excel.zip`; writing to a separate directory is recommended to preserve the original `--base`, though in-place replacement is permitted).
+- **Explicit non-goals**: `ExcelDB.db` packing updates existing rows' non-primary-key values only (adding, deleting, reordering rows, or modifying key columns is rejected). Battle SQLCipher databases are read-only, `rawdata/` is already binary, and `pack` does not rewrite remote catalogs (use its digest output for updater metadata).
+
+---
+
+## Go SDK
+
+The public Go SDK lives under `pkg/` with zero mutable client state and no global registries:
+
+| Package | Responsibility |
+|---------|----------------|
+| `pkg/resourceapi` | Immutable interfaces (`Client`, `Release`, `ResourceSource`, optional `DeltaSource`, `Delta`) and value types (`Server`, `Target`, `Resource`, `Catalog`, `Archive`, `HTTPStatusError`) |
+| `pkg/resources` | `NewClient(server, opts...)`, `ParseTableCatalog(server, data)`, and sentinel errors |
+| `pkg/downloader` | Pure concurrent downloader (`New`, `Download`, `WithSkipCached`, `WithMaxRetries`, `WithRetryBackoff`, `WithOnFile`, `WithOnProgress`) with no terminal UI dependency |
+| `pkg/extractor` | Explicit extraction facade (`New`, `WithKey`, `WithCatalog`, `Extract`) and typed sentinel errors |
+| `pkg/packer` | Base-preserving repacking (`Pack`, `Request`, `Result`, `RoundTripError`) |
+
+### Example: Full-Release Repack & Global Differential Delta Sync
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/arisu-archive/assets-dumper/pkg/downloader"
+	"github.com/arisu-archive/assets-dumper/pkg/packer"
+	"github.com/arisu-archive/assets-dumper/pkg/resourceapi"
+	"github.com/arisu-archive/assets-dumper/pkg/resources"
+)
+
+// syncAndPack downloads or verifies the full-release Excel.zip and repacks edited tables.
+func syncAndPack(ctx context.Context) error {
+	client, err := resources.NewClient(resourceapi.ServerGlobal)
+	if err != nil {
+		return err
+	}
+
+	// Resolve once into an immutable, concurrency-safe Release.
+	rel, err := client.Resolve(ctx, resourceapi.Target{})
+	if err != nil {
+		return err
+	}
+
+	// Query the full Release manifest so Excel.zip is guaranteed to be present and verified.
+	items, err := rel.ListResources(ctx, "Preload/TableBundles/Excel.zip")
+	if err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return fmt.Errorf("Preload/TableBundles/Excel.zip not found in release %s-%s", rel.Version(), rel.PatchVersion())
+	}
+
+	dl, err := downloader.New(
+		rel,
+		8,
+		downloader.WithSkipCached(true),
+		downloader.WithOnFile(func(ev downloader.FileEvent) {
+			log.Printf("%s: %s (%d bytes)", ev.Resource.Path, ev.Status, ev.Bytes)
+		}),
+	)
+	if err != nil {
+		return err
+	}
+	if err := dl.Download(ctx, items, "./assets"); err != nil {
+		return err
+	}
+
+	res, err := packer.Pack(ctx, packer.Request{
+		Server:     resourceapi.ServerGlobal,
+		BasePath:   "./assets/Preload/TableBundles/Excel.zip",
+		InputPath:  "./edited/Excel",
+		OutputPath: "./out/Excel.zip",
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("packed %s (modified=%v crc32=%s md5=%s)\n", res.OutputPath, res.Modified, res.CRC32Hex, res.MD5)
+	return nil
+}
+
+// syncGlobalDelta downloads only the differential bdiff files between installedPatch and rel.
+func syncGlobalDelta(ctx context.Context, rel resourceapi.Release, installedPatch, outDir string) error {
+	ds, ok := rel.(resourceapi.DeltaSource)
+	if !ok {
+		return fmt.Errorf("%s releases do not publish differential deltas", rel.Server())
+	}
+	delta, err := ds.Delta(installedPatch)
+	if err != nil {
+		return err
+	}
+	deltaItems, err := delta.ListResources(ctx, "**")
+	if err != nil {
+		return err
+	}
+	dl, err := downloader.New(delta, 8, downloader.WithSkipCached(true))
+	if err != nil {
+		return err
+	}
+	return dl.Download(ctx, deltaItems, outDir)
+}
+```
+
+---
+
+## Architecture
+
+Dependencies flow strictly downward from the CLI and public SDK into focused `internal/` packages:
+
+```text
+CLI (main.go -> internal/cli)             Go SDK (pkg/*)
+  version / catalog / list / download ──► pkg/resourceapi + pkg/resources + pkg/downloader
+  extract (legacy & --catalog)        ──► pkg/extractor
+  pack (--base ZIP / ExcelDB.db)      ──► pkg/packer
+                                                 │
+                                                 ▼
+internal/:
+  provider    ──► Stateless Global & Japan clients, immutable Releases, Global DeltaSource
+  atomicfile  ──► Single os.Root-confined atomic temp-file writer & collision tracker
+  archive     ──► Bidirectional ZipCrypto reader/writer + streaming Size/CRC32 verification
+  table       ──► Dual-region FlatData/Excel schema lookup, XOR codec, wire-level round-trip check
+  exceldb     ──► Streaming SQLite/SQLCipher ExcelDB extractor and safe in-place row packer
+  battle      ──► Deterministic SQLCipher battle DAO extractor
+  rawdata     ──► Streaming TableCatalog-driven rawdata/ binary extractor
+```
+
+---
+
+## Development & Testing
+
+```bash
+export GOPRIVATE=github.com/arisu-archive/plana-dao,github.com/arisu-archive/arona-dao
+
+make tidy   # Format code and tidy go.mod / go.sum
+make test   # Run full test suite with -race and coverage
+make audit  # go mod verify, go vet, golangci-lint, govulncheck
+make build  # Build ./tmp/bin/asset-dumper
+```
+
+> [!NOTE]
+> Automated upstream FlatBuffers and DAO bumps are managed via `.github/workflows/bump.yml`.
+
+## Disclaimer
+
+This tool is intended for legitimate research and analysis purposes only. Always ensure you comply with the terms of service of any game you analyze and all applicable laws and regulations.

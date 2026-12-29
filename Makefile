@@ -11,8 +11,6 @@ BINARY_NAME := asset-dumper
 prepare:
 	mkdir -p ${TMP_DIR}/bin
 	go env -w CGO_ENABLED=1
-	go install github.com/onsi/ginkgo/v2/ginkgo@v2.22.2
-	go install github.com/vektra/mockery/v2@v2.53.0
 
 ## help: print this help message
 .PHONY: help
@@ -50,14 +48,10 @@ audit:
 # DEVELOPMENT
 # ==================================================================================== #
 
-.PHONY: mocks
-mocks:
-	@mockery --all
-
 ## test: run unit tests
 .PHONY: test
 test:
-	go test -race -cover -coverprofile="coverage.out" ./...
+	go test -race -cover -coverpkg=./... -coverprofile="coverage.out" ./...
 
 ## build: build the application
 .PHONY: build

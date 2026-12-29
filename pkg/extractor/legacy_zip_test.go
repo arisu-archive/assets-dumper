@@ -396,3 +396,64 @@ func TestLegacyZipRejectsZeroSizeFlatDataAndTraversal(t *testing.T) {
 		require.ErrorIs(t, statErr, os.ErrNotExist)
 	})
 }
+
+func TestLegacyZipMixedCaseBytesAndAtomicPreflightFailure(t *testing.T) {
+	t.Parallel()
+
+	t.Run("mixed-case .BYTES entry stays raw bytes matching 311ad3f", func(t *testing.T) {
+		t.Parallel()
+		srcDir := t.TempDir()
+		outDir := t.TempDir()
+		excelPath := filepath.Join(srcDir, "Excel.zip")
+
+		emojiTable := &planaflatdata.CharacterDialogEmojiExcelTableDto{
+			DataList: []planaflatdata.CharacterDialogEmojiExcelDto{
+				{GroupID: 1, DialogType: "Talk", LocalizeJp: "mixed_case_raw"},
+			},
+		}
+		emojiBytes, err := emojiTable.Marshal()
+		require.NoError(t, err)
+		xored := xorEncryptFlatData(emojiTable.FlatDataName(), emojiBytes)
+
+		writeEncryptedZipFixture(t, excelPath, map[string][]byte{
+			"characterdialogemojiexceltable.BYTES": xored,
+		})
+
+		err = extractor.New(resourceapi.ServerJapan).Extract(context.Background(), excelPath, outDir)
+		require.NoError(t, err)
+
+		got, err := os.ReadFile(filepath.Join(outDir, "Excel", "characterdialogemojiexceltable.json"))
+		require.NoError(t, err)
+		assert.Equal(t, xored, got, "mixed-case .BYTES must not be decoded to JSON")
+	})
+
+	t.Run("unencrypted second entry does not overwrite pre-existing first output", func(t *testing.T) {
+		t.Parallel()
+		srcDir := t.TempDir()
+		outDir := t.TempDir()
+		existingDir := filepath.Join(outDir, "HexaMap")
+		require.NoError(t, os.MkdirAll(existingDir, 0o755))
+		existingPath := filepath.Join(existingDir, "first.json")
+		sentinel := []byte(`{"preexisting":true}`)
+		require.NoError(t, os.WriteFile(existingPath, sentinel, 0o600))
+
+		zipPath := filepath.Join(srcDir, "HexaMap.zip")
+		buildCustomZipFixture(t, zipPath, []rawZipEntrySpec{
+			{
+				name: "first.json", plain: []byte(`{"overwritten":true}`),
+				method: zip.Deflate, encrypted: true, flipCipherOffset: -1,
+			},
+			{
+				name: "second.json", plain: []byte(`{"plain":true}`),
+				method: zip.Deflate, encrypted: false, flipCipherOffset: -1,
+			},
+		})
+
+		err := extractor.New(resourceapi.ServerJapan).Extract(context.Background(), zipPath, outDir)
+		require.Error(t, err)
+
+		got, readErr := os.ReadFile(existingPath)
+		require.NoError(t, readErr)
+		assert.Equal(t, sentinel, got, "pre-existing first output must remain intact")
+	})
+}
