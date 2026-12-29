@@ -51,7 +51,7 @@ audit:
 ## test: run unit tests
 .PHONY: test
 test:
-	go test -race -cover -coverprofile="coverage.out" ./...
+	go test -race -cover -coverpkg=./... -coverprofile="coverage.out" ./...
 
 ## build: build the application
 .PHONY: build
