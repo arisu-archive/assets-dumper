@@ -45,7 +45,7 @@ To build the CLI binary directly, run `CGO_ENABLED=1 go build -o assets-dumper .
 1. **Preserve Go 1.25 compatibility**: Keep `go 1.25.0` in `go.mod` and avoid Go 1.26/1.27-only language syntax or standard library additions unless downstream consumers are updated in coordination.
 2. **Preserve CLI and SDK boundaries**: Keep the root `main.go` entrypoint, `stdout`/`stderr` separation, and immutable `pkg/*` SDK APIs intact. Do not mutate global `slog.Default()`; within in-repo CLI code pass per-invocation loggers through `internal/logging.WithLogger` so external `pkg/*` callers continue using their own `slog.Default()`.
 3. **Keep tool versions and workflow pins aligned**: Pin tool versions only in `Taskfile.yml`, keep `Taskfile.yml` commands working across Linux, macOS, and Windows, and pin every GitHub Action to a full commit SHA with a matching version comment (`task actions:pin:check`).
-4. **Run local verification** with `task ci` and, when online, `task vulncheck`. GitHub Actions runs `task ci` on Linux, Windows and macOS, plus a separate `vulncheck` job on Linux.
+4. **Run local verification** with `task ci` and, when online, `task vulncheck`. GitHub Actions runs `task ci` on Linux and Windows, plus a separate `vulncheck` job on Linux.
 5. **Follow Conventional Commits** with messages such as `feat(cli): ...`, `fix(packer): ...`, `docs: ...`, or `ci: ...`.
 
 ## Git hooks

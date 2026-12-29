@@ -58,8 +58,8 @@ Internal packages separate protocol access, atomic filesystem writes, ZIP verifi
 Developer / Lefthook / GitHub Actions ──► Taskfile.yml ──► build, fmt, lint, vet, test
 
 .github/workflows/ci.yml
-  checks (ubuntu-latest, windows-latest, macos-latest) ──► task ci
-  vulncheck (ubuntu-latest) ─────────────────────────────► task vulncheck
+  checks (ubuntu-latest, windows-latest) ──► task ci
+  vulncheck (ubuntu-latest) ───────────────► task vulncheck
 ```
 
 - **Go version split**: `go.mod` preserves `go 1.25.0` so downstream workflows pinned to Go 1.26 (`GOTOOLCHAIN=local`) can still install the root package, while `toolchain go1.27.5` drives local and CI tooling.
