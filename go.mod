@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
-	github.com/arisu-archive/arona-dao v1.0.0
+	github.com/arisu-archive/arona-dao v1.1.0
 	github.com/arisu-archive/arona-flatbuffers v0.15.0
 	github.com/arisu-archive/bluearchive-fbs-utils v0.0.0-20260824210021-d8b78076e87f
 	github.com/arisu-archive/memorypack-go/v2 v2.1.0
