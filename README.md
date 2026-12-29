@@ -40,7 +40,7 @@
 ### Prerequisites
 
 - **Go >= 1.25** with a working C compiler (`CGO_ENABLED=1` is required for `go-sqlcipher/v4`; `go.mod` pins `toolchain go1.27.5` for local and CI tools)
-- **[Task](https://taskfile.dev/)** (optional for `go build`; required for `task` and `make` development commands)
+- **[Task](https://taskfile.dev/)** (optional for `go build`; required for `task` development commands)
 
 ### Build from Source
 
@@ -391,15 +391,6 @@ task vulncheck           # Run govulncheck against reachable packages
 ```
 
 To use a pre-installed tool binary instead of `go run`, override its variable (for example, `task lint GOLANGCI_LINT=golangci-lint`).
-
-Familiar `Makefile` wrappers remain available and delegate to `Taskfile.yml` without modifying global `go env`:
-
-```bash
-make tidy   # Format code and tidy go.mod / go.sum
-make test   # Run full test suite with -race, -shuffle=on, and cross-package coverage
-make audit  # Run task quality and task vulncheck
-make build  # Build ./tmp/bin/asset-dumper with CGO enabled
-```
 
 > [!NOTE]
 > Automated upstream FlatBuffers and DAO bumps are managed via `.github/workflows/bump.yml`.

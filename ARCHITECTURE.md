@@ -55,7 +55,7 @@ Internal packages separate protocol access, atomic filesystem writes, ZIP verifi
 `Taskfile.yml` is the single source of truth for repository tool versions (`golangci-lint`, `lefthook`, `govulncheck`, `actionlint`, `gitleaks`, `editorconfig-checker`, `pinact`) invoked via cache-first `go run ...@version` under `go.mod`'s `toolchain go1.27.5`.
 
 ```text
-Developer / Lefthook / Makefile / GitHub Actions ──► Taskfile.yml ──► build, fmt, lint, vet, test
+Developer / Lefthook / GitHub Actions ──► Taskfile.yml ──► build, fmt, lint, vet, test
 
 .github/workflows/ci.yml
   checks (ubuntu-latest, windows-latest, macos-latest) ──► task ci

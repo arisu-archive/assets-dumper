@@ -11,7 +11,6 @@
 *.yaml     text eol=lf
 *.json     text eol=lf
 *.md       text eol=lf
-Makefile   text eol=lf
 LICENSE    text eol=lf
 
 # Windows batch scripts require CRLF.

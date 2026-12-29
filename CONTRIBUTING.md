@@ -27,6 +27,7 @@ task lint GOLANGCI_LINT=golangci-lint
 
 | Command | Purpose |
 |---|---|
+| `task build` | Compile every package with `CGO_ENABLED=1` |
 | `task fmt` / `task fmt:check` | Format Go files (`gci` + `gofumpt` + `goimports`) or verify formatting without editing |
 | `task tidy` / `task mod:check` | Reconcile `go.mod`/`go.sum`, or run `go mod verify` + `go mod tidy -diff` |
 | `task lint` | Verify `.golangci.yml` and run linters on default and `integration` builds |
@@ -36,9 +37,8 @@ task lint GOLANGCI_LINT=golangci-lint
 | `task quality` | Run all non-test verification checks (build, vet, fmt, lint, mod, hooks, editorconfig, actions, secrets) |
 | `task ci` (or `task check`) | Run `task quality` followed by `task test:race` |
 | `task vulncheck` | Run `govulncheck -test ./...` against reachable packages |
-| `task build:bin` | Build `./tmp/bin/asset-dumper` with `CGO_ENABLED=1` |
 
-Familiar `Makefile` targets (`make tidy`, `make test`, `make audit`, `make build`, `make run`, `make production/build`) remain available as thin wrappers over `Taskfile.yml`. `make prepare` only creates `./tmp/bin` and does not modify global `go env`.
+To build the CLI binary directly, run `CGO_ENABLED=1 go build -o assets-dumper .`.
 
 ## Before opening a pull request
 
@@ -67,7 +67,7 @@ Familiar `Makefile` targets (`make tidy`, `make test`, `make audit`, `make build
 ### Manual release PR workflow and first-release checklist
 
 - **Keep the PR open while publishing is deferred**: Re-running `.github/workflows/release-please.yml` updates the existing open release PR in place. Do not merge the release PR until publishing a Git tag is explicitly authorized.
-- **Verify CLI `--version` matches `.release-please-manifest.json` before every merge**: Check out the release PR branch, run `make build && ./tmp/bin/asset-dumper --version`, and compare the printed version with the `"."` entry in `.release-please-manifest.json`. If they differ, update `const Version` in `main.go` in that release PR, rebuild with `make build`, and confirm `./tmp/bin/asset-dumper --version` matches `.release-please-manifest.json` before merging.
+- **Verify CLI `--version` matches `.release-please-manifest.json` before every merge**: Check out the release PR branch, run `CGO_ENABLED=1 go build -o assets-dumper . && ./assets-dumper --version`, and compare the printed version with the `"."` entry in `.release-please-manifest.json`. If they differ, update `const Version` in `main.go` in that release PR, rebuild with `CGO_ENABLED=1 go build -o assets-dumper .`, and confirm `./assets-dumper --version` matches `.release-please-manifest.json` before merging.
 - **Check CI on token-created PRs**: Because `.github/workflows/release-please.yml` uses the repository's built-in `secrets.GITHUB_TOKEN`, PRs it opens or updates may not automatically trigger GitHub Actions checks. Maintainers must check whether CI needs to be approved or triggered on the PR before merging.
 - **First release PR `CHANGELOG.md` cleanup**: Because the repository currently has no Git tags, review the first generated release PR's `CHANGELOG.md` diff before merging and clean up:
   1. Any invalid compare link referencing a non-existent `v0.0.1` tag (for example `compare/v0.0.1...v0.1.0`).
