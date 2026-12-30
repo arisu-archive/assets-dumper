@@ -1,0 +1,39 @@
+name: Build Binary
+
+# bluearchive-data downloads the tool from here instead of compiling it. The
+# files are named by commit: a version tag would change what
+# assets-dumper@latest means for downstream workflows.
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        run: go build -o "assets-dumper-$GITHUB_SHA" .
+
+      - name: Upload to the binaries pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view binaries || gh release create binaries --prerelease --title Binaries --notes "Linux amd64 builds of master, named by commit."
+          gh release upload binaries "assets-dumper-$GITHUB_SHA" --clobber
+
+          # An older build that finishes later must not replace a newer one.
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)" = "$GITHUB_SHA" ]; then
+            cp "assets-dumper-$GITHUB_SHA" assets-dumper-latest
+            gh release upload binaries assets-dumper-latest --clobber
+          fi
